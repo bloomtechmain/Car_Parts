@@ -11,6 +11,7 @@ import SupplierRequests from '../../components/dashboard/SupplierRequests';
 import Spinner from '../../components/ui/Spinner';
 import Button from '../../components/ui/Button';
 import api from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
 import type { AdminTicket, SupplierAccount, CustomerAccount } from '../../types';
 import { cn } from '../../utils/cn';
 
@@ -26,12 +27,15 @@ const TAB_PATH: Record<Tab, string> = {
 export default function AdminDashboard() {
   const location = useLocation();
   const navigate = useNavigate();
+  // Only the main system admin may view/manage users (suppliers, applications, customers)
+  const isMainAdmin = useAuthStore((s) => s.user?.is_main_admin === true);
   // The tab follows the URL, so the header links (Tickets / Suppliers / Customers) also switch it
-  const tab: Tab = location.pathname.includes('/supplier-requests')
+  const urlTab: Tab = location.pathname.includes('/supplier-requests')
     ? 'requests'
     : location.pathname.includes('/suppliers')
       ? 'suppliers'
       : location.pathname.includes('/customers') ? 'customers' : 'tickets';
+  const tab: Tab = isMainAdmin ? urlTab : 'tickets';
 
   const switchTab = (t: Tab) => navigate(TAB_PATH[t], { replace: true });
   const [tickets, setTickets] = useState<AdminTicket[]>([]);
@@ -45,10 +49,11 @@ export default function AdminDashboard() {
 
   // Badge on the Supplier Requests tab
   useEffect(() => {
+    if (!isMainAdmin) return;
     api.get('/api/admin/supplier-requests?status=pending')
       .then((res) => setPendingSuppliers(res.data.pending_count))
       .catch(() => {});
-  }, []);
+  }, [isMainAdmin]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -138,6 +143,7 @@ export default function AdminDashboard() {
             {tickets.length}
           </span>
         </button>
+        {isMainAdmin && (<>
         <button
           onClick={() => switchTab('suppliers')}
           className={cn(
@@ -175,6 +181,7 @@ export default function AdminDashboard() {
             </span>
           )}
         </button>
+        </>)}
       </div>
 
       {tab === 'tickets' && (

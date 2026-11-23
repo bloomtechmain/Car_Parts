@@ -1,3 +1,5 @@
+import { maskPhone } from './escape';
+
 const FITSMS_API_URL = 'https://app.fitsms.lk/api/v4/sms/send';
 const FITSMS_API_KEY = process.env.FITSMS_API_KEY || '';
 const SENDER_ID = 'BloomTech';
@@ -28,7 +30,7 @@ async function sendSMS(phone: string, message: string): Promise<void> {
     if (json.status !== 'success') {
       console.error('[sms] FitSMS error:', json.message);
     } else {
-      console.log(`[sms] SMS sent to ${phone}`);
+      console.log(`[sms] SMS sent to ${maskPhone(phone)}`);
     }
   } catch (err) {
     console.error('[sms] Failed to send SMS:', err);

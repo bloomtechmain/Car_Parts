@@ -5,6 +5,12 @@ export interface User {
   email: string;
   role: Role;
   company_name: string | null;
+  /** Main system admin — the only admin who can view/manage users */
+  is_main_admin?: boolean;
+  mfa_enabled?: boolean;
+  /** This session passed admin two-step verification */
+  mfa_passed?: boolean;
+  email_verified?: boolean;
 }
 
 export interface Ticket {
@@ -93,6 +99,8 @@ export interface CustomerTicket {
   selected_reply_id: number | null;
   quotes_received: number;
   options_ready: number;
+  /** Saved, but waiting for email verification before going to suppliers */
+  held?: boolean;
 }
 
 export interface CustomerOption {

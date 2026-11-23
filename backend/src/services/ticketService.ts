@@ -1,5 +1,6 @@
 import pool from '../config/db';
 import { ticketHiddenFromSupplierSql } from './accountService';
+import { sendTicketToSuppliers, sendTicketConfirmation } from './emailService';
 
 interface CreateTicketInput {
   car_make: string;
@@ -14,6 +15,8 @@ interface CreateTicketInput {
   phone: string;
   location: string;
   customer_user_id: number;
+  /** true = saved but not sent to suppliers until the customer verifies their email */
+  held?: boolean;
 }
 
 export async function createTicket(data: CreateTicketInput) {
@@ -27,8 +30,8 @@ export async function createTicket(data: CreateTicketInput) {
     const ticketNumber = ticketNumberResult.rows[0].generate_ticket_number;
 
     const ticketResult = await client.query<{ id: number }>(
-      `INSERT INTO tickets (ticket_number, car_make, car_model, car_year, car_vin, part_name, part_description, part_category, customer_user_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      `INSERT INTO tickets (ticket_number, car_make, car_model, car_year, car_vin, part_name, part_description, part_category, customer_user_id, held)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
        RETURNING id`,
       [
         ticketNumber,
@@ -40,6 +43,7 @@ export async function createTicket(data: CreateTicketInput) {
         data.part_description || null,
         data.part_category,
         data.customer_user_id,
+        data.held === true,
       ]
     );
     const ticketId = ticketResult.rows[0].id;
@@ -72,4 +76,32 @@ export async function getActiveSuppliers(ticketId: number) {
     [ticketId]
   );
   return result.rows;
+}
+
+/** Sends a ticket to the eligible suppliers and the confirmation to the customer. */
+export async function distributeTicket(ticketId: number): Promise<void> {
+  const r = await pool.query(
+    `SELECT t.*, c.email AS customer_email, c.full_name AS customer_name
+     FROM tickets t JOIN customers c ON c.ticket_id = t.id WHERE t.id = $1`,
+    [ticketId]
+  );
+  const ticket = r.rows[0];
+  if (!ticket) return;
+  const suppliers = await getActiveSuppliers(ticketId);
+  await Promise.allSettled([
+    sendTicketToSuppliers(ticket, suppliers),
+    sendTicketConfirmation(ticket, ticket.customer_email, ticket.customer_name),
+  ]);
+}
+
+/** After email verification: un-hold the customer's requests and send them to suppliers. */
+export async function releaseHeldTickets(userId: number): Promise<number> {
+  const r = await pool.query(
+    `UPDATE tickets SET held = false WHERE customer_user_id = $1 AND held = true RETURNING id`,
+    [userId]
+  );
+  for (const row of r.rows) {
+    distributeTicket(row.id).catch((err) => console.error('Distribute ticket error:', err.message));
+  }
+  return r.rows.length;
 }

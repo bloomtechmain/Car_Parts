@@ -10,8 +10,8 @@ import type { FindPartsFormData } from '../../types';
 const schema = z.object({
   car_make: z.string().min(1, 'Make is required'),
   car_model: z.string().min(1, 'Model is required'),
-  car_year: z.number({ invalid_type_error: 'Year is required' }).int().min(1990).max(new Date().getFullYear() + 1),
-  car_vin: z.string().max(50).optional(),
+  car_year: z.number({ error: 'Year is required' }).int().min(1990).max(new Date().getFullYear() + 1),
+  car_vin: z.string().max(30, 'At most 30 characters').regex(/^[A-Za-z0-9 -]*$/, 'Letters, numbers and dashes only').optional(),
 });
 
 type Step1Data = z.infer<typeof schema>;

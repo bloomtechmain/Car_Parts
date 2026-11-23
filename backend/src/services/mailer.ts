@@ -6,6 +6,7 @@
 import dotenv from 'dotenv';
 import { Resend } from 'resend';
 import nodemailer from 'nodemailer';
+import { maskEmail } from './escape';
 
 dotenv.config();
 
@@ -82,7 +83,7 @@ function createSmtpMailer(): Mailer {
   }
 
   async function sendOne(msg: MailMessage): Promise<SendResult> {
-    const to = Array.isArray(msg.to) ? msg.to.join(', ') : msg.to;
+    const to = (Array.isArray(msg.to) ? msg.to : [msg.to]).map(maskEmail).join(', ');
     try {
       let info;
       try {
@@ -96,11 +97,11 @@ function createSmtpMailer(): Mailer {
         info = await attempt(msg);
       }
       if (info.rejected?.length) {
-        const message = `Rejected by mail server: ${info.rejected.join(', ')} (${info.response})`;
+        const message = `Rejected by mail server: ${info.rejected.map((r) => maskEmail(typeof r === 'string' ? r : r.address)).join(', ')} (${info.response})`;
         console.error(`[smtp] ✗ ${msg.subject} → ${to}: ${message}`);
         return { data: null, error: { message } };
       }
-      console.log(`[smtp] ✓ accepted for delivery → ${info.accepted.join(', ')} | ${info.response}`);
+      console.log(`[smtp] ✓ accepted for delivery → ${info.accepted.map((r) => maskEmail(typeof r === 'string' ? r : r.address)).join(', ')} | ${info.response}`);
       return { data: { id: info.messageId }, error: null };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -134,8 +135,9 @@ function createResendMailer(): Mailer {
   const resend = new Resend(process.env.RESEND_API_KEY);
   return {
     provider: 'resend',
-    emails: { send: (msg) => resend.emails.send(msg) as Promise<SendResult> },
-    batch: { send: (msgs) => resend.batch.send(msgs) as unknown as Promise<BatchResult> },
+    // Resend v6 uses camelCase `replyTo`
+    emails: { send: ({ reply_to, ...m }) => resend.emails.send({ ...m, ...(reply_to ? { replyTo: reply_to } : {}) }) as Promise<SendResult> },
+    batch: { send: (msgs) => resend.batch.send(msgs.map(({ reply_to, ...m }) => ({ ...m, ...(reply_to ? { replyTo: reply_to } : {}) }))) as unknown as Promise<BatchResult> },
   };
 }
 

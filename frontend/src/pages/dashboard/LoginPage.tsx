@@ -4,12 +4,13 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { motion } from 'framer-motion';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ShieldCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Button from '../../components/ui/Button';
 import Logo from '../../components/ui/Logo';
 import { MaskLines } from '../../components/ui/Reveal';
-import api from '../../services/api';
+import api, { apiError } from '../../services/api';
+import { cn } from '../../utils/cn';
 import { useAuthStore } from '../../store/authStore';
 import { PHOTOS } from '../../constants/brand';
 import { safeNext, afterLoginPath } from '../../utils/authRedirect';
@@ -20,6 +21,13 @@ const schema = z.object({
 });
 
 type FormData = z.infer<typeof schema>;
+// Admins sign in from either option — the server recognises admin emails.
+type AccountType = 'customer' | 'supplier';
+
+const ACCOUNT_TYPES: { value: AccountType; label: string }[] = [
+  { value: 'customer', label: 'Customer' },
+  { value: 'supplier', label: 'Supplier' },
+];
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -31,33 +39,48 @@ export default function LoginPage() {
   const wrongAccount = searchParams.get('reason') === 'wrong-account';
   const fromOrder = Boolean(nextParams.get('ticket'));
   const login = useAuthStore((s) => s.login);
-  const { token, user } = useAuthStore();
+  const { user } = useAuthStore();
   const [loading, setLoading] = useState(false);
+  // Supplier links (e.g. /dashboard/supplier/...) preselect the right account type
+  const [accountType, setAccountType] = useState<AccountType>(
+    next?.startsWith('/dashboard/supplier') ? 'supplier' : 'customer'
+  );
+  // Admin two-step verification: after a correct password the server asks for the 6-digit code
+  const [otpStep, setOtpStep] = useState<FormData | null>(null);
+  const [otp, setOtp] = useState('');
 
   const { register, handleSubmit, formState: { errors } } = useForm<FormData>({
     resolver: zodResolver(schema),
   });
 
   // Already signed in (e.g. came back from the public website) — skip the login form
-  if (token && user) {
+  if (user) {
     return <Navigate to={afterLoginPath(user.role, next)} replace />;
   }
 
-  const onSubmit = async (data: FormData) => {
+  const signIn = async (data: FormData, code?: string) => {
     setLoading(true);
     try {
-      const res = await api.post('/api/auth/login', data);
-      login(res.data.token, res.data.user);
-      navigate(afterLoginPath(res.data.user.role, next), { replace: true });
+      const res = await api.post('/api/auth/login', { ...data, role: accountType, ...(code ? { otp: code } : {}) });
+      if (res.data.mfa_required) {
+        setOtpStep(data);
+        return;
+      }
+      login({ ...res.data.user, mfa_passed: Boolean(code) });
+      if (res.data.user.role === 'admin' && !code) {
+        navigate('/dashboard/admin/security', { replace: true });
+      } else {
+        navigate(afterLoginPath(res.data.user.role, next), { replace: true });
+      }
     } catch (err: unknown) {
-      const msg = err && typeof err === 'object' && 'response' in err
-        ? (err as { response?: { data?: { error?: string } } }).response?.data?.error
-        : undefined;
-      toast.error(msg || 'Invalid email or password');
+      toast.error(apiError(err, 'Invalid email or password'));
+      if (code) setOtp('');
     } finally {
       setLoading(false);
     }
   };
+
+  const onSubmit = (data: FormData) => signIn(data);
 
   return (
     <div className="grid min-h-screen bg-ink lg:grid-cols-2">
@@ -98,7 +121,7 @@ export default function LoginPage() {
           <p className="label mb-4 text-steel">Sign in</p>
           <h1 className="display mb-4 text-6xl text-bone">Welcome back.</h1>
           <p className="mb-10 text-sm text-steel">
-            One sign-in for customers and suppliers. Your password opens the right account.
+            Choose your account type, then sign in.
           </p>
 
           {(wrongAccount || fromOrder) && (
@@ -113,7 +136,57 @@ export default function LoginPage() {
             </div>
           )}
 
+          {otpStep ? (
+            <form
+              onSubmit={(e) => { e.preventDefault(); signIn(otpStep, otp.replace(/\s/g, '')); }}
+              className="space-y-8"
+            >
+              <div className="flex gap-3 border-l-2 border-signal bg-ink-2 px-4 py-3 text-sm text-steel">
+                <ShieldCheck size={16} className="mt-0.5 shrink-0 text-signal" />
+                <p>Enter the 6-digit code from your authenticator app.</p>
+              </div>
+              <div>
+                <label className="field-label">Verification code</label>
+                <input
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value.replace(/[^\d ]/g, '').slice(0, 7))}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="123 456"
+                  className="input-base font-mono tracking-[0.3em]"
+                  autoFocus
+                />
+              </div>
+              <Button type="submit" size="lg" className="w-full" loading={loading} arrow disabled={otp.replace(/\s/g, '').length !== 6}>
+                {loading ? 'Checking' : 'Verify & sign in'}
+              </Button>
+              <button type="button" onClick={() => { setOtpStep(null); setOtp(''); }} className="text-sm text-steel hover:text-bone">
+                ← Back
+              </button>
+            </form>
+          ) : (
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-8">
+            <div>
+              <label className="field-label">Account type</label>
+              <div role="radiogroup" className="grid grid-cols-2 border border-ink-line">
+                {ACCOUNT_TYPES.map((t) => (
+                  <button
+                    key={t.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={accountType === t.value}
+                    onClick={() => setAccountType(t.value)}
+                    className={cn(
+                      'py-2.5 text-sm transition-colors',
+                      accountType === t.value ? 'bg-signal font-semibold text-ink' : 'text-steel hover:text-bone',
+                    )}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div>
               <label className="field-label">Email</label>
               <input {...register('email')} type="email" placeholder="you@example.com" className="input-base" autoFocus />
@@ -130,6 +203,7 @@ export default function LoginPage() {
               {loading ? 'Signing in' : 'Sign in'}
             </Button>
           </form>
+          )}
 
           <div className="mt-10 space-y-3 border-t border-ink-line pt-6 text-sm text-steel">
             <p>

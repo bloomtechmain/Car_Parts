@@ -23,7 +23,8 @@ function errorMessage(err: unknown, fallback: string): string {
 }
 
 /** Customer-friendly status, based on where the request is in the flow */
-function stage(t: { status: string; options_ready?: number; options?: unknown[]; selected_reply_id: number | null }) {
+function stage(t: { status: string; options_ready?: number; options?: unknown[]; selected_reply_id: number | null; held?: boolean }) {
+  if (t.held) return { label: 'Verify your email to send', tone: 'bg-amber-500/15 text-amber-300 border-amber-500/30' };
   const hasOptions = (t.options_ready ?? t.options?.length ?? 0) > 0;
   if (t.status === 'closed') {
     return t.selected_reply_id
@@ -48,6 +49,34 @@ export default function CustomerDashboard() {
     <DashboardLayout>
       {isAccount ? <AccountView /> : <RequestsView />}
     </DashboardLayout>
+  );
+}
+
+/* ───────────────────────── Email verification banner ───────────────────────── */
+
+/** New accounts must verify their email; until then requests are held back from suppliers. */
+function VerifyEmailBanner() {
+  const user = useAuthStore((s) => s.user);
+  const [sending, setSending] = useState(false);
+  if (!user || user.email_verified !== false) return null;
+  const resend = async () => {
+    setSending(true);
+    try {
+      await api.post('/api/auth/resend-verification');
+      toast.success(`Verification email sent to ${user.email}`);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not send the email'));
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <div role="status" className="mb-6 flex flex-col gap-3 border-l-2 border-amber-400 bg-amber-500/10 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+      <p className="text-slate-200">
+        <span className="font-medium text-white">Please verify your email.</span> Your requests are sent to suppliers once you click the link we emailed to {user.email}.
+      </p>
+      <Button variant="secondary" size="sm" onClick={resend} loading={sending}>Resend email</Button>
+    </div>
   );
 }
 
@@ -105,6 +134,7 @@ function RequestsView() {
   return (
     <div className="flex flex-col gap-6 lg:flex-row">
       <div className="min-w-0 flex-1">
+        <VerifyEmailBanner />
         <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <h1 className="text-2xl font-bold text-white">My Requests</h1>
@@ -351,7 +381,7 @@ function AccountView() {
 
   const savePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPw.length < 8) return toast.error('New password must be at least 8 characters');
+    if (newPw.length < 10) return toast.error('New password must be at least 10 characters');
     if (newPw !== confirmPw) return toast.error('New passwords do not match');
     setSaving('password');
     try {
@@ -387,7 +417,7 @@ function AccountView() {
         <label className="field-label">Current password</label>
         <input value={currentPw} onChange={(e) => setCurrentPw(e.target.value)} type="password" className="input-base mb-5" />
         <label className="field-label">New password</label>
-        <input value={newPw} onChange={(e) => setNewPw(e.target.value)} type="password" className="input-base mb-5" placeholder="At least 8 characters" />
+        <input value={newPw} onChange={(e) => setNewPw(e.target.value)} type="password" className="input-base mb-5" placeholder="At least 10 characters" />
         <label className="field-label">Confirm new password</label>
         <input value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} type="password" className="input-base mb-5" />
         <Button type="submit" size="sm" loading={saving === 'password'}>Change password</Button>

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Lock, Mail, Phone, LogIn, UserPlus } from 'lucide-react';
 import Button from '../ui/Button';
 import StepHeader from './StepHeader';
-import api from '../../services/api';
+import api, { apiError } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { cn } from '../../utils/cn';
 
@@ -12,21 +12,14 @@ interface Props {
   loading?: boolean;
 }
 
-function apiError(err: unknown, fallback: string): string {
-  const msg = err && typeof err === 'object' && 'response' in err
-    ? (err as { response?: { data?: { error?: string } } }).response?.data?.error
-    : undefined;
-  return msg || fallback;
-}
-
 /**
  * Last step: no contact form — emails go to the account email and SMS to the account phone.
  * Guests log in or create an account right here, then the request is sent straight away,
  * so nothing typed in steps 1–2 is lost.
  */
 export default function Step3Confirm({ onSubmit, onBack, loading }: Props) {
-  const { token, user, login } = useAuthStore();
-  const isCustomer = Boolean(token) && user?.role === 'customer';
+  const { user, login } = useAuthStore();
+  const isCustomer = user?.role === 'customer';
   const [phone, setPhone] = useState<string | null>(null);
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -47,19 +40,15 @@ export default function Step3Confirm({ onSubmit, onBack, loading }: Props) {
     setAuthError(null);
     if (mode === 'register') {
       if (regPhone.trim().length < 7) return setAuthError('Enter a valid phone number');
-      if (password.length < 8) return setAuthError('Password must be at least 8 characters');
+      if (password.length < 10) return setAuthError('Password must be at least 10 characters');
       if (password !== confirm) return setAuthError('Passwords do not match');
     }
     setAuthLoading(true);
     try {
       const res = mode === 'login'
-        ? await api.post('/api/auth/login', { email, password })
+        ? await api.post('/api/auth/login', { email, password, role: 'customer' })
         : await api.post('/api/auth/register', { email, phone: regPhone, password });
-      if (res.data.user.role !== 'customer') {
-        setAuthError('That password opens a supplier/admin account. Use your customer account password, or create a customer account.');
-        return;
-      }
-      login(res.data.token, res.data.user);
+      login(res.data.user);
       await onSubmit();
     } catch (err) {
       setAuthError(apiError(err, mode === 'login' ? 'Invalid email or password' : 'Could not create the account'));
@@ -135,7 +124,7 @@ export default function Step3Confirm({ onSubmit, onBack, loading }: Props) {
         )}
         <div className={mode === 'login' ? 'sm:col-span-2' : ''}>
           <label className="field-label">Password *</label>
-          <input value={password} onChange={(e) => setPassword(e.target.value)} type="password" required placeholder={mode === 'register' ? 'At least 8 characters' : '••••••••'} className="input-base" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
+          <input value={password} onChange={(e) => setPassword(e.target.value)} type="password" required placeholder={mode === 'register' ? 'At least 10 characters' : '••••••••'} className="input-base" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
         </div>
         {mode === 'register' && (
           <div>
@@ -147,7 +136,7 @@ export default function Step3Confirm({ onSubmit, onBack, loading }: Props) {
 
       {mode === 'register' && (
         <p className="mt-5 text-xs text-steel">
-          Already a supplier with us? Same email is fine — just use a different password for your customer account.
+          Already a supplier with us? You can use the same email for a separate customer account.
         </p>
       )}
 

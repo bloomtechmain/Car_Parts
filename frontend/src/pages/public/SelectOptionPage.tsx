@@ -110,8 +110,8 @@ export default function SelectOptionPage() {
   useEffect(() => {
     if (!done || countdown !== 0 || !portalTo) return;
     // A supplier/admin session can't open the customer portal — sign it out so the login asks for the customer account
-    const { token, user } = useAuthStore.getState();
-    if (token && user && user.role !== 'customer') logout();
+    const { user } = useAuthStore.getState();
+    if (user && user.role !== 'customer') logout();
     navigate(portalTo, { replace: true });
   }, [done, countdown, navigate, portalTo, logout]);
 

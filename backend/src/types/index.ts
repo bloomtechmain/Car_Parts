@@ -7,10 +7,25 @@ export interface AuthUser {
   email: string;
   role: Role;
   company_name: string | null;
+  /** Main admin: the only account allowed to view/manage system users */
+  is_main_admin?: boolean;
+  mfa_enabled?: boolean;
+  email_verified?: boolean;
+}
+
+/** What is inside the signed session cookie — kept minimal, everything else is read from the DB */
+export interface SessionClaims {
+  id: number;
+  role: Role;
+  /** users.token_version at issue time — bumping it revokes every session of the user */
+  tv: number;
+  /** true when this session passed the admin TOTP check */
+  mfa: boolean;
 }
 
 export interface AuthRequest extends Request {
   user?: AuthUser;
+  session?: SessionClaims;
 }
 
 export interface Ticket {

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../middleware/auth';
-import { requireRole } from '../middleware/requireRole';
+import { requireRole, requireMfa, requireMainAdmin } from '../middleware/requireRole';
 import {
   getTickets,
   getTicket,
@@ -19,11 +19,16 @@ import {
   getSupplierRequests,
   approveSupplierRequest,
   rejectSupplierRequest,
+  getAuditLog,
 } from '../controllers/adminController';
 
 const router = Router();
 
-router.use(authenticate, requireRole('admin'));
+// Every admin request: valid session + admin role + passed two-step verification (F-14)
+router.use(authenticate, requireRole('admin'), requireMfa);
+
+// Only the main system admin can view or manage system users (customers, suppliers, applications)
+const main = requireMainAdmin;
 
 router.get('/tickets', getTickets);
 router.get('/tickets/:id', getTicket);
@@ -31,19 +36,21 @@ router.patch('/tickets/:id/status', updateTicketStatus);
 router.patch('/tickets/:id/replies/:replyId', updateReplyAdminPrice);
 router.post('/tickets/:id/send-options', sendOptionsToCustomer);
 
-router.get('/suppliers', getSuppliers);
-router.post('/suppliers', createSupplier);
-router.patch('/suppliers/:id', updateSupplier);
-router.delete('/suppliers/:id', deleteSupplier);
+router.get('/suppliers', main, getSuppliers);
+router.post('/suppliers', main, createSupplier);
+router.patch('/suppliers/:id', main, updateSupplier);
+router.delete('/suppliers/:id', main, deleteSupplier);
 
-router.get('/supplier-requests', getSupplierRequests);
-router.post('/supplier-requests/:id/approve', approveSupplierRequest);
-router.post('/supplier-requests/:id/reject', rejectSupplierRequest);
+router.get('/supplier-requests', main, getSupplierRequests);
+router.post('/supplier-requests/:id/approve', main, approveSupplierRequest);
+router.post('/supplier-requests/:id/reject', main, rejectSupplierRequest);
 
-router.get('/customers', getCustomers);
-router.post('/customers', createCustomer);
-router.get('/customers/:id/tickets', getCustomerTickets);
-router.patch('/customers/:id', updateCustomer);
-router.delete('/customers/:id', deleteCustomer);
+router.get('/customers', main, getCustomers);
+router.post('/customers', main, createCustomer);
+router.get('/customers/:id/tickets', main, getCustomerTickets);
+router.patch('/customers/:id', main, updateCustomer);
+router.delete('/customers/:id', main, deleteCustomer);
+
+router.get('/audit-log', main, getAuditLog);
 
 export default router;

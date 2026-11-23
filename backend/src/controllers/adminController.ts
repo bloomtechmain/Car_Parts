@@ -5,12 +5,23 @@ import crypto from 'crypto';
 import pool from '../config/db';
 import { AuthRequest } from '../types';
 import { sendOptionsEmail, QuoteOption, sendSupplierApprovalEmail } from '../services/emailService';
-import { passwordUsedByOtherAccount, PASSWORD_REUSE_MESSAGE } from '../services/accountService';
+import { passwordProblem } from '../services/passwordPolicy';
+import { audit } from '../services/auditService';
+import { maskEmail, maskPhone } from '../services/escape';
 
-export async function getTickets(_req: AuthRequest, res: Response): Promise<void> {
+/** Admins who are not the main admin handle tickets but don't see users' contact details */
+function maskFor(req: AuthRequest) {
+  const full = req.user?.is_main_admin === true;
+  return {
+    email: (v: unknown) => (full || !v ? v : maskEmail(v)),
+    phone: (v: unknown) => (full || !v ? v : maskPhone(v)),
+  };
+}
+
+export async function getTickets(req: AuthRequest, res: Response): Promise<void> {
   const result = await pool.query(
     `SELECT t.id, t.ticket_number, t.car_make, t.car_model, t.car_year,
-            t.part_name, t.part_category, t.status, t.created_at,
+            t.part_name, t.part_category, t.status, t.created_at, t.held,
             c.full_name AS customer_name, c.email AS customer_email,
             COUNT(sr.id)::int AS reply_count
      FROM tickets t
@@ -19,14 +30,19 @@ export async function getTickets(_req: AuthRequest, res: Response): Promise<void
      GROUP BY t.id, c.full_name, c.email
      ORDER BY t.created_at DESC`
   );
-  res.json({ tickets: result.rows, total: result.rows.length });
+  const m = maskFor(req);
+  const tickets = result.rows.map((t) => ({ ...t, customer_email: m.email(t.customer_email) }));
+  res.json({ tickets, total: tickets.length });
 }
 
 export async function getTicket(req: AuthRequest, res: Response): Promise<void> {
   const { id } = req.params;
 
   const ticketResult = await pool.query(
-    'SELECT * FROM tickets WHERE id = $1',
+    `SELECT id, ticket_number, car_make, car_model, car_year, car_vin, part_name, part_description,
+            part_category, status, created_at, selected_reply_id, customer_user_id, held,
+            options_token IS NOT NULL AS options_sent, options_token_expires_at
+     FROM tickets WHERE id = $1`,
     [id]
   );
   if (!ticketResult.rows[0]) {
@@ -49,10 +65,14 @@ export async function getTicket(req: AuthRequest, res: Response): Promise<void> 
     [id]
   );
 
+  const m = maskFor(req);
+  const customer = customerResult.rows[0]
+    ? { ...customerResult.rows[0], email: m.email(customerResult.rows[0].email), phone: m.phone(customerResult.rows[0].phone) }
+    : null;
   res.json({
     ...ticketResult.rows[0],
-    customer: customerResult.rows[0] || null,
-    replies: repliesResult.rows,
+    customer,
+    replies: repliesResult.rows.map((r) => ({ ...r, supplier_email: m.email(r.supplier_email) })),
   });
 }
 
@@ -73,13 +93,14 @@ export async function updateTicketStatus(req: AuthRequest, res: Response): Promi
     res.status(404).json({ error: 'Ticket not found' });
     return;
   }
+  await audit(req, 'ticket.status', id, { status: parsed.data.status });
   res.json(result.rows[0]);
 }
 
 export async function updateReplyAdminPrice(req: AuthRequest, res: Response): Promise<void> {
   const { id, replyId } = req.params;
   const schema = z.object({
-    admin_price: z.number().positive(),
+    admin_price: z.number().positive().max(100_000_000),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -97,6 +118,7 @@ export async function updateReplyAdminPrice(req: AuthRequest, res: Response): Pr
     res.status(404).json({ error: 'Reply not found' });
     return;
   }
+  await audit(req, 'reply.admin_price', replyId, { ticket_id: Number(id), admin_price: parsed.data.admin_price });
   res.json(result.rows[0]);
 }
 
@@ -112,7 +134,10 @@ export async function sendOptionsToCustomer(req: AuthRequest, res: Response): Pr
   const { reply_ids } = parsed.data;
 
   const ticketResult = await pool.query(
-    'SELECT * FROM tickets WHERE id = $1',
+    `SELECT id, ticket_number, car_make, car_model, car_year, car_vin, part_name, part_description,
+            part_category, status, created_at, selected_reply_id, customer_user_id, held,
+            options_token IS NOT NULL AS options_sent, options_token_expires_at
+     FROM tickets WHERE id = $1`,
     [id]
   );
   if (!ticketResult.rows[0]) {
@@ -143,14 +168,16 @@ export async function sendOptionsToCustomer(req: AuthRequest, res: Response): Pr
 
   const ticket = ticketResult.rows[0];
 
-  // Reuse the existing token when options are re-sent, so links in earlier emails keep working.
-  const token: string = ticket.options_token || crypto.randomBytes(32).toString('hex');
-  if (!ticket.options_token) {
-    await pool.query(
-      'UPDATE tickets SET options_token = $1 WHERE id = $2',
-      [token, id]
-    );
-  }
+  // F-08: a fresh token on every send; only its SHA-256 hash is stored, and it expires.
+  // (Links in older emails stop working; the newest email and the customer portal always work.)
+  const token = crypto.randomBytes(32).toString('hex');
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const validDays = Number(process.env.OPTIONS_LINK_DAYS || 14);
+  await pool.query(
+    `UPDATE tickets SET options_token = $1, options_token_expires_at = NOW() + ($3 || ' days')::interval
+     WHERE id = $2`,
+    [tokenHash, id, String(validDays)]
+  );
   const customer = customerResult.rows[0];
 
   // Remember which replies were offered, so the customer portal shows the same options
@@ -166,6 +193,7 @@ export async function sendOptionsToCustomer(req: AuthRequest, res: Response): Pr
     option_number: i + 1,
   }));
 
+  await audit(req, 'ticket.send_options', id, { reply_ids: options.map((o) => o.reply_id) });
   res.json({ message: 'Options sent to customer', options_count: options.length });
 
   sendOptionsEmail(
@@ -185,8 +213,8 @@ export async function getSuppliers(_req: AuthRequest, res: Response): Promise<vo
 }
 
 const supplierSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(8),
+  email: z.string().trim().email().max(255),
+  password: z.string().min(1).max(200),
   company_name: z.string().min(1).max(255),
   phone: z.string().max(50).optional(),
 });
@@ -198,8 +226,9 @@ export async function createSupplier(req: AuthRequest, res: Response): Promise<v
     return;
   }
 
-  if (await passwordUsedByOtherAccount(parsed.data.email, 'supplier', parsed.data.password)) {
-    res.status(400).json({ error: PASSWORD_REUSE_MESSAGE });
+  const problem = await passwordProblem(parsed.data.password, 'supplier', parsed.data.email);
+  if (problem) {
+    res.status(400).json({ error: problem });
     return;
   }
 
@@ -212,6 +241,7 @@ export async function createSupplier(req: AuthRequest, res: Response): Promise<v
        RETURNING id, email, company_name, phone, is_active, created_at`,
       [parsed.data.email, hash, parsed.data.company_name, parsed.data.phone || null]
     );
+    await audit(req, 'user.supplier_create', result.rows[0].id);
     res.status(201).json(result.rows[0]);
   } catch (err: unknown) {
     if (err && typeof err === 'object' && 'code' in err && err.code === '23505') {
@@ -226,7 +256,7 @@ const updateSupplierSchema = z.object({
   company_name: z.string().min(1).max(255).optional(),
   phone: z.string().max(50).optional(),
   is_active: z.boolean().optional(),
-  password: z.string().min(8).optional(),
+  password: z.string().min(1).max(200).optional(),
 });
 
 export async function updateSupplier(req: AuthRequest, res: Response): Promise<void> {
@@ -246,13 +276,16 @@ export async function updateSupplier(req: AuthRequest, res: Response): Promise<v
   if (parsed.data.is_active !== undefined) { updates.push(`is_active = $${idx++}`); values.push(parsed.data.is_active); }
   if (parsed.data.password) {
     const sup = await pool.query(`SELECT email FROM users WHERE id = $1 AND role = 'supplier'`, [id]);
-    if (sup.rows[0] && (await passwordUsedByOtherAccount(sup.rows[0].email, 'supplier', parsed.data.password))) {
-      res.status(400).json({ error: PASSWORD_REUSE_MESSAGE });
+    const problem = await passwordProblem(parsed.data.password, 'supplier', sup.rows[0]?.email);
+    if (problem) {
+      res.status(400).json({ error: problem });
       return;
     }
     const hash = await bcrypt.hash(parsed.data.password, 12);
     updates.push(`password_hash = $${idx++}`); values.push(hash);
   }
+  // Deactivation or a password reset ends the supplier's sessions immediately (F-06)
+  if (parsed.data.password || parsed.data.is_active === false) updates.push('token_version = token_version + 1');
 
   if (updates.length === 0) {
     res.status(400).json({ error: 'No fields to update' });
@@ -269,6 +302,11 @@ export async function updateSupplier(req: AuthRequest, res: Response): Promise<v
     res.status(404).json({ error: 'Supplier not found' });
     return;
   }
+  await audit(req, 'user.supplier_update', id, {
+    fields: Object.keys(parsed.data).filter((k) => k !== 'password'),
+    password_reset: Boolean(parsed.data.password),
+    is_active: parsed.data.is_active,
+  });
   res.json(result.rows[0]);
 }
 
@@ -282,6 +320,7 @@ export async function deleteSupplier(req: AuthRequest, res: Response): Promise<v
     res.status(404).json({ error: 'Supplier not found' });
     return;
   }
+  await audit(req, 'user.supplier_delete', id);
   res.json({ message: 'Supplier deleted' });
 }
 
@@ -318,9 +357,9 @@ export async function getCustomerTickets(req: AuthRequest, res: Response): Promi
 }
 
 const createCustomerSchema = z.object({
-  email: z.string().trim().email(),
+  email: z.string().trim().email().max(255),
   phone: z.string().trim().min(7, 'Enter a valid phone number').max(50),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  password: z.string().min(1, 'Password is required').max(200),
 });
 
 export async function createCustomer(req: AuthRequest, res: Response): Promise<void> {
@@ -330,18 +369,21 @@ export async function createCustomer(req: AuthRequest, res: Response): Promise<v
     res.status(400).json({ error: first || 'Invalid input' });
     return;
   }
-  if (await passwordUsedByOtherAccount(parsed.data.email, 'customer', parsed.data.password)) {
-    res.status(400).json({ error: PASSWORD_REUSE_MESSAGE });
+  const problem = await passwordProblem(parsed.data.password, 'customer', parsed.data.email);
+  if (problem) {
+    res.status(400).json({ error: problem });
     return;
   }
   const hash = await bcrypt.hash(parsed.data.password, 12);
   try {
+    // Created by the admin, so the admin vouches for the email
     const result = await pool.query(
-      `INSERT INTO users (email, password_hash, role, phone)
-       VALUES ($1, $2, 'customer', $3)
+      `INSERT INTO users (email, password_hash, role, phone, email_verified)
+       VALUES ($1, $2, 'customer', $3, true)
        RETURNING id, email, phone, is_active, created_at`,
       [parsed.data.email, hash, parsed.data.phone]
     );
+    await audit(req, 'user.customer_create', result.rows[0].id);
     res.status(201).json(result.rows[0]);
   } catch (err: unknown) {
     if (err && typeof err === 'object' && 'code' in err && err.code === '23505') {
@@ -355,7 +397,7 @@ export async function createCustomer(req: AuthRequest, res: Response): Promise<v
 const updateCustomerSchema = z.object({
   phone: z.string().trim().min(7, 'Enter a valid phone number').max(50).optional(),
   is_active: z.boolean().optional(),
-  password: z.string().min(8, 'Password must be at least 8 characters').optional(),
+  password: z.string().min(1).max(200).optional(),
 });
 
 export async function updateCustomer(req: AuthRequest, res: Response): Promise<void> {
@@ -379,12 +421,14 @@ export async function updateCustomer(req: AuthRequest, res: Response): Promise<v
   if (parsed.data.phone !== undefined) { updates.push(`phone = $${idx++}`); values.push(parsed.data.phone); }
   if (parsed.data.is_active !== undefined) { updates.push(`is_active = $${idx++}`); values.push(parsed.data.is_active); }
   if (parsed.data.password) {
-    if (await passwordUsedByOtherAccount(existing.rows[0].email, 'customer', parsed.data.password)) {
-      res.status(400).json({ error: PASSWORD_REUSE_MESSAGE });
+    const problem = await passwordProblem(parsed.data.password, 'customer', existing.rows[0].email);
+    if (problem) {
+      res.status(400).json({ error: problem });
       return;
     }
     updates.push(`password_hash = $${idx++}`); values.push(await bcrypt.hash(parsed.data.password, 12));
   }
+  if (parsed.data.password || parsed.data.is_active === false) updates.push('token_version = token_version + 1');
   if (updates.length === 0) {
     res.status(400).json({ error: 'No fields to update' });
     return;
@@ -396,6 +440,11 @@ export async function updateCustomer(req: AuthRequest, res: Response): Promise<v
      RETURNING id, email, phone, is_active, created_at`,
     values
   );
+  await audit(req, 'user.customer_update', id, {
+    fields: Object.keys(parsed.data).filter((k) => k !== 'password'),
+    password_reset: Boolean(parsed.data.password),
+    is_active: parsed.data.is_active,
+  });
   res.json(result.rows[0]);
 }
 
@@ -409,6 +458,7 @@ export async function deleteCustomer(req: AuthRequest, res: Response): Promise<v
     res.status(404).json({ error: 'Customer not found' });
     return;
   }
+  await audit(req, 'user.customer_delete', req.params.id);
   res.json({ message: 'Customer deleted' });
 }
 
@@ -444,6 +494,7 @@ export async function approveSupplierRequest(req: AuthRequest, res: Response): P
     res.status(404).json({ error: 'Request not found or already approved' });
     return;
   }
+  await audit(req, 'user.supplier_approve', s.id);
   res.json({ message: 'Supplier approved', supplier: s });
   sendSupplierApprovalEmail(s.email, s.company_name, true).catch((err) => console.error('Approval email error:', err));
 }
@@ -463,6 +514,19 @@ export async function rejectSupplierRequest(req: AuthRequest, res: Response): Pr
     res.status(404).json({ error: 'Request not found or already handled' });
     return;
   }
+  await audit(req, 'user.supplier_reject', s.id, { reason });
   res.json({ message: 'Supplier request rejected' });
   sendSupplierApprovalEmail(s.email, s.company_name, false, reason).catch((err) => console.error('Rejection email error:', err));
+}
+
+/** GET /api/admin/audit-log?limit=200 (main admin only) */
+export async function getAuditLog(req: AuthRequest, res: Response): Promise<void> {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 1000);
+  const result = await pool.query(
+    `SELECT a.id, a.action, a.target, a.ip, a.meta, a.created_at, u.email AS actor_email, u.role AS actor_role
+     FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
+     ORDER BY a.created_at DESC LIMIT $1`,
+    [limit]
+  );
+  res.json({ entries: result.rows });
 }

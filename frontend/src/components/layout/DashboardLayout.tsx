@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { LogOut, TicketCheck, Users, LayoutDashboard, PlusCircle, UserCog, UserCheck } from 'lucide-react';
+import { LogOut, TicketCheck, Users, LayoutDashboard, PlusCircle, UserCog, UserCheck, ShieldCheck } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { cn } from '../../utils/cn';
 import Logo from '../ui/Logo';
@@ -28,11 +28,17 @@ export default function DashboardLayout({ children }: Props) {
     navigate('/dashboard/login');
   };
 
+  // User management is only for the main system admin
   const adminLinks = [
     { label: 'Tickets', href: '/dashboard/admin', icon: TicketCheck },
-    { label: 'Suppliers', href: '/dashboard/admin/suppliers', icon: Users },
-    { label: 'Supplier Requests', href: '/dashboard/admin/supplier-requests', icon: UserCheck },
-    { label: 'Customers', href: '/dashboard/admin/customers', icon: UserCog },
+    ...(user?.is_main_admin
+      ? [
+          { label: 'Suppliers', href: '/dashboard/admin/suppliers', icon: Users },
+          { label: 'Supplier Requests', href: '/dashboard/admin/supplier-requests', icon: UserCheck },
+          { label: 'Customers', href: '/dashboard/admin/customers', icon: UserCog },
+        ]
+      : []),
+    { label: 'Security', href: '/dashboard/admin/security', icon: ShieldCheck },
   ];
 
   const supplierLinks = [

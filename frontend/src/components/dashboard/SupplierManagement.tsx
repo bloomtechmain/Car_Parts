@@ -13,7 +13,7 @@ import { formatDate } from '../../utils/formatters';
 
 const createSchema = z.object({
   email: z.string().email(),
-  password: z.string().min(8, 'Minimum 8 characters'),
+  password: z.string().min(10, 'Minimum 10 characters').max(128),
   company_name: z.string().min(1),
   phone: z.string().optional(),
 });
@@ -108,7 +108,7 @@ export default function SupplierManagement({ suppliers, onRefresh }: Props) {
                 </div>
                 <div>
                   <label className="block text-sm text-slate-300 mb-1">Password *</label>
-                  <input {...register('password')} type="password" placeholder="Min. 8 characters" className="input-base" />
+                  <input {...register('password')} type="password" placeholder="Min. 10 characters" className="input-base" />
                   {errors.password && <p className="text-red-400 text-xs mt-1">{errors.password.message}</p>}
                 </div>
                 <div>

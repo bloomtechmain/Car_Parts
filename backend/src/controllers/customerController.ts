@@ -4,7 +4,9 @@ import bcrypt from 'bcryptjs';
 import pool from '../config/db';
 import { AuthRequest } from '../types';
 import { getOfferedOptions, finalizeSelection } from '../services/selectionService';
-import { passwordUsedByOtherAccount, PASSWORD_REUSE_MESSAGE } from '../services/accountService';
+import { passwordProblem } from '../services/passwordPolicy';
+import { issueSession } from '../services/session';
+import { audit } from '../services/auditService';
 
 // Customers only ever see the admin price and delivery time of the options offered to them —
 // never supplier names, supplier prices, notes or images.
@@ -13,7 +15,7 @@ import { passwordUsedByOtherAccount, PASSWORD_REUSE_MESSAGE } from '../services/
 export async function getMyTickets(req: AuthRequest, res: Response): Promise<void> {
   const result = await pool.query(
     `SELECT t.id, t.ticket_number, t.car_make, t.car_model, t.car_year,
-            t.part_name, t.part_category, t.status, t.created_at, t.selected_reply_id,
+            t.part_name, t.part_category, t.status, t.created_at, t.selected_reply_id, t.held,
             (SELECT COUNT(*)::int FROM supplier_replies sr WHERE sr.ticket_id = t.id) AS quotes_received,
             (SELECT COUNT(*)::int FROM supplier_replies sr
               WHERE sr.ticket_id = t.id AND sr.admin_price IS NOT NULL
@@ -83,6 +85,7 @@ export async function selectOption(req: AuthRequest, res: Response): Promise<voi
   }
 
   const result = await finalizeSelection(own.rows[0].id, parsed.data.reply_id);
+  await audit(req, 'selection.confirm_via_portal', own.rows[0].id, { ok: result.ok, reply_id: parsed.data.reply_id });
   if (!result.ok) {
     res.status(result.status).json({ error: result.error, already_selected: result.already_selected });
     return;
@@ -106,7 +109,7 @@ export async function getProfile(req: AuthRequest, res: Response): Promise<void>
 const profileSchema = z.object({
   phone: z.string().trim().min(7, 'Enter a valid phone number').max(50).optional(),
   current_password: z.string().optional(),
-  new_password: z.string().min(8, 'New password must be at least 8 characters').max(200).optional(),
+  new_password: z.string().min(1).max(200).optional(),
 });
 
 /** PATCH /api/customer/profile — change phone and/or password. */
@@ -120,7 +123,7 @@ export async function updateProfile(req: AuthRequest, res: Response): Promise<vo
   const { phone, current_password, new_password } = parsed.data;
 
   const userResult = await pool.query(
-    `SELECT email, password_hash FROM users WHERE id = $1 AND role = 'customer'`,
+    `SELECT email, password_hash, token_version FROM users WHERE id = $1 AND role = 'customer'`,
     [req.user!.id]
   );
   const user = userResult.rows[0];
@@ -129,21 +132,33 @@ export async function updateProfile(req: AuthRequest, res: Response): Promise<vo
     return;
   }
 
-  if (phone !== undefined) {
-    await pool.query('UPDATE users SET phone = $1 WHERE id = $2', [phone, req.user!.id]);
-  }
-
+  // Validate everything first, then write (no half-applied updates)
   if (new_password) {
     if (!current_password || !(await bcrypt.compare(current_password, user.password_hash))) {
       res.status(400).json({ error: 'Current password is incorrect' });
       return;
     }
-    if (await passwordUsedByOtherAccount(user.email, 'customer', new_password)) {
-      res.status(400).json({ error: PASSWORD_REUSE_MESSAGE });
+    const problem = await passwordProblem(new_password, 'customer', user.email);
+    if (problem) {
+      res.status(400).json({ error: problem });
       return;
     }
+  }
+
+  if (phone !== undefined) {
+    await pool.query('UPDATE users SET phone = $1 WHERE id = $2', [phone, req.user!.id]);
+    await audit(req, 'account.phone_changed', req.user!.id);
+  }
+
+  if (new_password) {
     const hash = await bcrypt.hash(new_password, 12);
-    await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, req.user!.id]);
+    // Bumping token_version signs out every other session (B-08); this session gets a fresh cookie
+    const upd = await pool.query(
+      'UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2 RETURNING token_version',
+      [hash, req.user!.id]
+    );
+    issueSession(res, { id: req.user!.id, role: 'customer', tv: upd.rows[0].token_version, mfa: false });
+    await audit(req, 'account.password_changed', req.user!.id);
   }
 
   res.json({ message: 'Account updated' });
