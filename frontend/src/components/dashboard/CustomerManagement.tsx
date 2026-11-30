@@ -15,7 +15,7 @@ import { formatDate, formatDateTime, statusColor, formatStatus } from '../../uti
 const createSchema = z.object({
   email: z.string().email('Valid email required'),
   phone: z.string().min(7, 'Valid phone required'),
-  password: z.string().min(8, 'Minimum 8 characters'),
+  password: z.string().min(10, 'Minimum 10 characters').max(128),
 });
 type CreateData = z.infer<typeof createSchema>;
 
@@ -137,7 +137,7 @@ export default function CustomerManagement({ customers, onRefresh, onOpenTicket 
                 </div>
                 <div>
                   <label className="mb-1 block text-sm text-slate-300">Password *</label>
-                  <input {...register('password')} type="password" placeholder="Min. 8 characters" className="input-base" />
+                  <input {...register('password')} type="password" placeholder="Min. 10 characters" className="input-base" />
                   {errors.password && <p className="mt-1 text-xs text-red-400">{errors.password.message}</p>}
                 </div>
                 <div className="flex gap-3 sm:col-span-3">

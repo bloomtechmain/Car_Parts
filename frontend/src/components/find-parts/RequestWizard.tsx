@@ -48,9 +48,10 @@ export default function RequestWizard({ initial, onSubmitted, onClose, children 
   const [formData, setFormData] = useState<Partial<FindPartsFormData>>(() => initial ?? {});
   const [live, setLive] = useState<Partial<FindPartsFormData>>({});
   const [ticketNumber, setTicketNumber] = useState<string | null>(null);
+  const [held, setHeld] = useState(false);
   const [loading, setLoading] = useState(false);
-  const { token, user } = useAuthStore();
-  const role = token && user ? user.role : null;
+  const { user } = useAuthStore();
+  const role = user ? user.role : null;
 
   const onLive = useCallback((d: Partial<FindPartsFormData>) => setLive(d), []);
 
@@ -73,6 +74,7 @@ export default function RequestWizard({ initial, onSubmitted, onClose, children 
     try {
       const res = await api.post('/api/tickets', { ...formData });
       setTicketNumber(res.data.ticket_number);
+      setHeld(Boolean(res.data.held));
       setStep(4);
       onSubmitted?.();
     } catch (err: unknown) {
@@ -102,7 +104,7 @@ export default function RequestWizard({ initial, onSubmitted, onClose, children 
             {step === 1 && <Step1CarInfo defaultValues={formData} onNext={goNext} onLive={onLive} />}
             {step === 2 && <Step2PartInfo defaultValues={formData} onNext={goNext} onBack={goBack} onLive={onLive} />}
             {step === 3 && <Step3Confirm onSubmit={handleSubmit} onBack={goBack} loading={loading} />}
-            {step === 4 && ticketNumber && <SuccessScreen ticketNumber={ticketNumber} onClose={onClose} />}
+            {step === 4 && ticketNumber && <SuccessScreen ticketNumber={ticketNumber} held={held} onClose={onClose} />}
           </motion.div>
         </AnimatePresence>
       </div>

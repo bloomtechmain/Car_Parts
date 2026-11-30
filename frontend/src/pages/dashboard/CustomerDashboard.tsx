@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
 import { motion } from 'framer-motion';
-import { RefreshCw, Plus, Car, Wrench, Check, CheckCircle2, Clock, PackageSearch, X, User } from 'lucide-react';
+import { RefreshCw, Plus, Car, Wrench, Check, CheckCircle2, Clock, PackageSearch, X, User, Truck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { REQUEST_CREATED_EVENT, OPEN_REQUEST_EVENT } from '../../components/find-parts/RequestModal';
+import OrdersView, { OrderStatusBadge } from '../../components/orders/OrdersView';
 
 const openRequest = () => window.dispatchEvent(new Event(OPEN_REQUEST_EVENT));
 import Spinner from '../../components/ui/Spinner';
@@ -23,7 +24,16 @@ function errorMessage(err: unknown, fallback: string): string {
 }
 
 /** Customer-friendly status, based on where the request is in the flow */
-function stage(t: { status: string; options_ready?: number; options?: unknown[]; selected_reply_id: number | null }) {
+function stage(t: {
+  status: string; options_ready?: number; options?: unknown[]; selected_reply_id: number | null; held?: boolean;
+  order_status?: string | null; order?: { status: string } | null;
+}) {
+  if (t.held) return { label: 'Verify your email to send', tone: 'bg-amber-500/15 text-amber-300 border-amber-500/30' };
+  const orderStatus = t.order_status ?? t.order?.status;
+  if (orderStatus === 'pending_payment') return { label: 'Awaiting your payment', tone: 'bg-amber-500/15 text-amber-300 border-amber-500/30' };
+  if (orderStatus === 'completed') return { label: 'Received', tone: 'bg-green-500/15 text-green-400 border-green-500/30' };
+  if (orderStatus === 'cancelled') return { label: 'Order cancelled', tone: 'bg-red-500/15 text-red-300 border-red-500/30' };
+  if (orderStatus) return { label: 'Order in progress', tone: 'bg-blue-500/15 text-blue-300 border-blue-500/30' };
   const hasOptions = (t.options_ready ?? t.options?.length ?? 0) > 0;
   if (t.status === 'closed') {
     return t.selected_reply_id
@@ -43,11 +53,40 @@ function StageBadge({ t }: { t: Parameters<typeof stage>[0] }) {
 export default function CustomerDashboard() {
   const location = useLocation();
   const isAccount = location.pathname.endsWith('/account');
+  const isOrders = location.pathname.endsWith('/orders');
 
   return (
     <DashboardLayout>
-      {isAccount ? <AccountView /> : <RequestsView />}
+      {isAccount ? <AccountView /> : isOrders ? <OrdersView role="customer" /> : <RequestsView />}
     </DashboardLayout>
+  );
+}
+
+/* ───────────────────────── Email verification banner ───────────────────────── */
+
+/** New accounts must verify their email; until then requests are held back from suppliers. */
+function VerifyEmailBanner() {
+  const user = useAuthStore((s) => s.user);
+  const [sending, setSending] = useState(false);
+  if (!user || user.email_verified !== false) return null;
+  const resend = async () => {
+    setSending(true);
+    try {
+      await api.post('/api/auth/resend-verification');
+      toast.success(`Verification email sent to ${user.email}`);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not send the email'));
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <div role="status" className="mb-6 flex flex-col gap-3 border-l-2 border-amber-400 bg-amber-500/10 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+      <p className="text-slate-200">
+        <span className="font-medium text-white">Please verify your email.</span> Your requests are sent to suppliers once you click the link we emailed to {user.email}.
+      </p>
+      <Button variant="secondary" size="sm" onClick={resend} loading={sending}>Resend email</Button>
+    </div>
   );
 }
 
@@ -105,6 +144,7 @@ function RequestsView() {
   return (
     <div className="flex flex-col gap-6 lg:flex-row">
       <div className="min-w-0 flex-1">
+        <VerifyEmailBanner />
         <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <h1 className="text-2xl font-bold text-white">My Requests</h1>
@@ -174,15 +214,14 @@ function RequestsView() {
   );
 }
 
-function RequestDetail({ ticketId, onClose, onChanged }: { ticketId: number; onClose: () => void; onChanged: () => void }) {
+function RequestDetail({ ticketId, onClose }: { ticketId: number; onClose: () => void; onChanged: () => void }) {
+  const navigate = useNavigate();
   const [ticket, setTicket] = useState<CustomerTicketDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [confirmingId, setConfirmingId] = useState<number | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(
     () => api.get(`/api/customer/tickets/${ticketId}`)
-      .then((res) => { setTicket(res.data); setConfirmingId(null); })
+      .then((res) => setTicket(res.data))
       .catch(() => toast.error('Failed to load request'))
       .finally(() => setLoading(false)),
     [ticketId],
@@ -190,20 +229,7 @@ function RequestDetail({ ticketId, onClose, onChanged }: { ticketId: number; onC
 
   useEffect(() => { load(); }, [load]);
 
-  const select = async (replyId: number) => {
-    setSubmitting(true);
-    try {
-      await api.post(`/api/customer/tickets/${ticketId}/select`, { reply_id: replyId });
-      toast.success('Order placed! Check your email and SMS to complete payment.');
-      await load();
-      onChanged();
-    } catch (err) {
-      toast.error(errorMessage(err, 'Could not confirm this option'));
-      await load();
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const checkout = (replyId: number) => navigate(`/dashboard/customer/checkout/${ticketId}?reply=${replyId}`);
 
   if (loading && !ticket) return <Spinner className="my-16" />;
   if (!ticket) return null;
@@ -213,8 +239,11 @@ function RequestDetail({ ticketId, onClose, onChanged }: { ticketId: number; onC
     { label: 'Request sent', done: true },
     { label: `Quotes received${ticket.quotes_received ? ` (${ticket.quotes_received})` : ''}`, done: ticket.quotes_received > 0 },
     { label: 'Options ready', done: hasOptions },
-    { label: 'Option selected', done: ticket.selected_reply_id !== null },
+    { label: 'Shipping & payment', done: ticket.order !== null && ticket.order.status !== 'pending_payment' },
+    { label: 'Delivered', done: ticket.order?.status === 'delivered' || ticket.order?.status === 'completed' },
   ];
+  const order = ticket.order;
+  const paid = order !== null && order.status !== 'pending_payment';
 
   return (
     <div>
@@ -244,6 +273,21 @@ function RequestDetail({ ticketId, onClose, onChanged }: { ticketId: number; onC
         ))}
       </ol>
 
+      {order && (
+        <div className={cn('border-b border-navy-border p-5', paid ? 'bg-blue-500/5' : 'bg-amber-500/5')}>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <Truck size={15} className="text-slate-400" />
+            <span className="font-mono text-sm text-gold">{order.order_number}</span>
+            <OrderStatusBadge status={order.status} />
+          </div>
+          {paid ? (
+            <Button size="sm" className="w-full" arrow onClick={() => navigate(`/dashboard/customer/orders?order=${order.id}`)}>Track my order</Button>
+          ) : (
+            <Button size="sm" className="w-full" arrow onClick={() => navigate(`/dashboard/customer/checkout/${ticket.id}`)}>Complete payment</Button>
+          )}
+        </div>
+      )}
+
       {/* options */}
       <div className="border-b border-navy-border p-5">
         <h3 className="mb-3 text-sm font-semibold text-white">Your options</h3>
@@ -268,9 +312,9 @@ function RequestDetail({ ticketId, onClose, onChanged }: { ticketId: number; onC
                     closed && !chosen && 'opacity-50',
                   )}
                 >
-                  {chosen && (
+                  {(chosen || (!paid && order?.reply_id === o.reply_id)) && (
                     <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-green-400">
-                      <CheckCircle2 size={14} /> You selected this option
+                      <CheckCircle2 size={14} /> {chosen ? 'You selected this option' : 'In your checkout'}
                     </p>
                   )}
                   <div className="flex items-center justify-between gap-3">
@@ -279,29 +323,18 @@ function RequestDetail({ ticketId, onClose, onChanged }: { ticketId: number; onC
                       <p className="mt-2 text-xl font-bold text-gold">{formatPrice(o.admin_price)}</p>
                       <p className="text-xs text-slate-400">Delivery: {o.delivery_days} day{o.delivery_days === 1 ? '' : 's'} after payment</p>
                     </div>
-                    {!closed && confirmingId !== o.reply_id && (
-                      <Button size="sm" onClick={() => setConfirmingId(o.reply_id)}>Select</Button>
+                    {!closed && (
+                      <Button size="sm" onClick={() => checkout(o.reply_id)}>
+                        {order?.reply_id === o.reply_id ? 'Continue' : 'Select'}
+                      </Button>
                     )}
                   </div>
-                  {!closed && confirmingId === o.reply_id && (
-                    <div className="mt-3 border-t border-navy-border pt-3">
-                      <p className="mb-3 text-xs text-slate-300">
-                        Confirm Option {o.option_number}? This places your order and closes the request — it can't be changed afterwards.
-                      </p>
-                      <div className="flex gap-2">
-                        <Button size="sm" variant="secondary" onClick={() => setConfirmingId(null)} disabled={submitting}>Cancel</Button>
-                        <Button size="sm" className="flex-1" loading={submitting} onClick={() => select(o.reply_id)}>
-                          Confirm &amp; place order
-                        </Button>
-                      </div>
-                    </div>
-                  )}
                 </div>
               );
             })}
-            {ticket.selected_reply_id && (
+            {!closed && (
               <p className="text-xs text-slate-400">
-                Payment details have been sent to your email and phone. Your order is processed once payment is received.
+                Selecting an option takes you to checkout: add your shipping details and pay securely. Your request closes once payment is received.
               </p>
             )}
           </div>
@@ -351,7 +384,7 @@ function AccountView() {
 
   const savePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPw.length < 8) return toast.error('New password must be at least 8 characters');
+    if (newPw.length < 10) return toast.error('New password must be at least 10 characters');
     if (newPw !== confirmPw) return toast.error('New passwords do not match');
     setSaving('password');
     try {
@@ -387,7 +420,7 @@ function AccountView() {
         <label className="field-label">Current password</label>
         <input value={currentPw} onChange={(e) => setCurrentPw(e.target.value)} type="password" className="input-base mb-5" />
         <label className="field-label">New password</label>
-        <input value={newPw} onChange={(e) => setNewPw(e.target.value)} type="password" className="input-base mb-5" placeholder="At least 8 characters" />
+        <input value={newPw} onChange={(e) => setNewPw(e.target.value)} type="password" className="input-base mb-5" placeholder="At least 10 characters" />
         <label className="field-label">Confirm new password</label>
         <input value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} type="password" className="input-base mb-5" />
         <Button type="submit" size="sm" loading={saving === 'password'}>Change password</Button>

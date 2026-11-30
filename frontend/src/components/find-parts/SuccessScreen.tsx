@@ -4,6 +4,8 @@ import Button from '../ui/Button';
 
 interface Props {
   ticketNumber: string;
+  /** Saved but waiting for the customer's email verification before suppliers see it */
+  held?: boolean;
   /** In the popup: show "Close" instead of "Back to home" */
   onClose?: () => void;
 }
@@ -14,7 +16,14 @@ const NEXT = [
   ['When quotes are in', 'We check them and send you the best options by email — they also appear in My requests.'],
 ];
 
-export default function SuccessScreen({ ticketNumber, onClose }: Props) {
+const NEXT_HELD = [
+  ['Now', 'Open the verification email we just sent you and click “Verify my email”.'],
+  ['Right after', 'Your request goes out to suppliers automatically.'],
+  ['When quotes are in', 'We check them and send you the best options by email — they also appear in My requests.'],
+];
+
+export default function SuccessScreen({ ticketNumber, held, onClose }: Props) {
+  const steps = held ? NEXT_HELD : NEXT;
   return (
     <div className="py-4">
       <motion.p
@@ -22,13 +31,11 @@ export default function SuccessScreen({ ticketNumber, onClose }: Props) {
         animate={{ opacity: 1 }}
         className="label mb-6 flex items-center gap-2 text-signal"
       >
-        <span className="h-1.5 w-1.5 bg-signal" /> Request received
+        <span className="h-1.5 w-1.5 bg-signal" /> {held ? 'Request saved' : 'Request received'}
       </motion.p>
 
       <h2 className="display mb-8 text-[clamp(2.6rem,6vw,4.6rem)] text-bone">
-        It’s out with
-        <br />
-        the suppliers.
+        {held ? <>One step left:<br />verify your email.</> : <>It’s out with<br />the suppliers.</>}
       </h2>
 
       {/* the ticket number, stamped in */}
@@ -43,7 +50,7 @@ export default function SuccessScreen({ ticketNumber, onClose }: Props) {
       </motion.div>
 
       <ol className="mb-10 border-t border-ink-line">
-        {NEXT.map(([when, what], i) => (
+        {steps.map(([when, what], i) => (
           <motion.li
             key={when}
             initial={{ opacity: 0, x: -12 }}

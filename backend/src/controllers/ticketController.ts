@@ -1,11 +1,10 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
-import { createTicket, getActiveSuppliers } from '../services/ticketService';
-import {
-  sendTicketToSuppliers,
-  sendTicketConfirmation,
-  sendContactFormEmail,
-} from '../services/emailService';
+import crypto from 'crypto';
+import { createTicket, distributeTicket } from '../services/ticketService';
+import { sendContactFormEmail } from '../services/emailService';
+import { contactInfoError } from '../services/piiGuard';
+import { audit } from '../services/auditService';
 import { finalizeSelection, getOfferedOptions } from '../services/selectionService';
 import pool from '../config/db';
 import { AuthRequest } from '../types';
@@ -14,7 +13,8 @@ const ticketSchema = z.object({
   car_make: z.string().min(1).max(100),
   car_model: z.string().min(1).max(100),
   car_year: z.number().int().min(1900).max(new Date().getFullYear() + 1),
-  car_vin: z.string().max(50).optional(),
+  // VIN or (for Japanese imports) chassis number such as KDH200-0012345
+  car_vin: z.string().trim().max(30).regex(/^[A-Za-z0-9 -]*$/, 'VIN / chassis number may only contain letters, numbers and dashes').optional(),
   part_name: z.string().min(1).max(255),
   part_description: z.string().max(2000).optional(),
   part_category: z.string().min(1).max(100),
@@ -24,6 +24,12 @@ const ticketSchema = z.object({
   location: z.string().max(255).optional(),
 });
 
+const MAX_REQUESTS_PER_DAY = Number(process.env.MAX_REQUESTS_PER_DAY || 10);
+
+/** Selection tokens are stored as SHA-256 hashes (F-08) */
+const hashToken = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
+const TOKEN_VALID = `options_token = $1 AND (options_token_expires_at IS NULL OR options_token_expires_at > NOW())`;
+
 /** POST /api/tickets — requires a logged-in customer account. */
 export async function submitTicket(req: AuthRequest, res: Response): Promise<void> {
   const parsed = ticketSchema.safeParse(req.body);
@@ -32,9 +38,34 @@ export async function submitTicket(req: AuthRequest, res: Response): Promise<voi
     return;
   }
 
+  // F-05: no contact details in anything that is shown to suppliers
+  const piiError = contactInfoError({
+    'Part name': parsed.data.part_name,
+    'Part description': parsed.data.part_description,
+    'Car make': parsed.data.car_make,
+    'Car model': parsed.data.car_model,
+    'Part category': parsed.data.part_category,
+    VIN: parsed.data.car_vin,
+  });
+  if (piiError) {
+    await audit(req, 'ticket.blocked_contact_info');
+    res.status(400).json({ error: piiError });
+    return;
+  }
+
   try {
+    // H-06: per-account daily limit (every request emails all suppliers)
+    const recent = await pool.query(
+      `SELECT COUNT(*)::int AS n FROM tickets WHERE customer_user_id = $1 AND created_at > NOW() - INTERVAL '24 hours'`,
+      [req.user!.id]
+    );
+    if (recent.rows[0].n >= MAX_REQUESTS_PER_DAY) {
+      res.status(429).json({ error: `You can send up to ${MAX_REQUESTS_PER_DAY} requests per day. Please try again tomorrow.` });
+      return;
+    }
+
     const account = await pool.query(
-      `SELECT id, email, phone FROM users WHERE id = $1 AND role = 'customer' AND is_active = true`,
+      `SELECT id, email, phone, email_verified FROM users WHERE id = $1 AND role = 'customer' AND is_active = true`,
       [req.user!.id]
     );
     if (!account.rows[0]) {
@@ -45,6 +76,8 @@ export async function submitTicket(req: AuthRequest, res: Response): Promise<voi
     const phone: string = account.rows[0].phone || '';
     // No name is collected — greet by the email's local part (e.g. "Hello nimal")
     const fullName = parsed.data.full_name?.trim() || email.split('@')[0];
+    // F-11: requests from unverified accounts are saved but held back from suppliers
+    const held = account.rows[0].email_verified === false;
 
     const { ticketId, ticketNumber } = await createTicket({
       ...parsed.data,
@@ -53,21 +86,19 @@ export async function submitTicket(req: AuthRequest, res: Response): Promise<voi
       phone,
       location: parsed.data.location?.trim() || '',
       customer_user_id: req.user!.id,
+      held,
     });
 
-    const ticketRow = await pool.query('SELECT * FROM tickets WHERE id = $1', [ticketId]);
-    const ticket = ticketRow.rows[0];
-    const suppliers = await getActiveSuppliers(ticketId);
-
-    await Promise.allSettled([
-      sendTicketToSuppliers(ticket, suppliers),
-      sendTicketConfirmation(ticket, email, fullName),
-    ]);
+    if (!held) await distributeTicket(ticketId);
+    await audit(req, 'ticket.create', ticketId, { held });
 
     res.status(201).json({
       ticket_number: ticketNumber,
       ticket_id: ticketId,
-      message: 'Your part request has been submitted. Check your email for confirmation.',
+      held,
+      message: held
+        ? 'Your request is saved. Please verify your email — we will send it to suppliers as soon as you do.'
+        : 'Your part request has been submitted. Check your email for confirmation.',
     });
   } catch (err) {
     console.error('Ticket submission error:', err);
@@ -128,7 +159,7 @@ async function ticketOwner(ticketId: number) {
 export async function getSelectionPreview(req: Request, res: Response): Promise<void> {
   const { token, reply } = req.query;
 
-  if (!token || !reply) {
+  if (typeof token !== 'string' || typeof reply !== 'string' || !/^[0-9a-f]{64}$/.test(token) || !/^\d{1,10}$/.test(reply)) {
     res.status(400).json({ error: 'Missing token or reply parameter' });
     return;
   }
@@ -137,8 +168,8 @@ export async function getSelectionPreview(req: Request, res: Response): Promise<
     `SELECT t.id, t.ticket_number, t.car_make, t.car_model, t.car_year,
             t.part_name, t.part_category, t.status
      FROM tickets t
-     WHERE t.options_token = $1`,
-    [token]
+     WHERE t.${TOKEN_VALID}`,
+    [hashToken(token)]
   );
 
   if (!ticketResult.rows[0]) {
@@ -177,13 +208,15 @@ export async function getSelectionPreview(req: Request, res: Response): Promise<
       delivery_days: options[index].delivery_days,
       option_number: index + 1,
     },
+    // Account tickets continue to checkout (shipping + payment) in the customer portal
+    owner: await ticketOwner(ticket.id),
   });
 }
 
 /** POST /api/tickets/confirm-selection — confirm from the email link (no login needed). */
 export async function confirmSelection(req: Request, res: Response): Promise<void> {
   const schema = z.object({
-    token: z.string().min(1),
+    token: z.string().regex(/^[0-9a-f]{64}$/),
     reply_id: z.number().int().positive(),
   });
 
@@ -194,8 +227,8 @@ export async function confirmSelection(req: Request, res: Response): Promise<voi
   }
 
   const ticketResult = await pool.query(
-    'SELECT id, status FROM tickets WHERE options_token = $1',
-    [parsed.data.token]
+    `SELECT id, status, customer_user_id FROM tickets WHERE ${TOKEN_VALID}`,
+    [hashToken(parsed.data.token)]
   );
   if (!ticketResult.rows[0]) {
     res.status(404).json({ error: 'Invalid or expired selection link' });
@@ -203,7 +236,17 @@ export async function confirmSelection(req: Request, res: Response): Promise<voi
   }
 
   const ticketId: number = ticketResult.rows[0].id;
+  // Tickets owned by a customer account must go through checkout (shipping details + payment)
+  if (ticketResult.rows[0].customer_user_id) {
+    res.status(409).json({
+      error: 'Please log in to your customer portal to add shipping details and pay for this option.',
+      checkout_required: true,
+      owner: await ticketOwner(ticketId),
+    });
+    return;
+  }
   const result = await finalizeSelection(ticketId, parsed.data.reply_id);
+  await audit(req, 'selection.confirm_via_link', ticketId, { ok: result.ok, reply_id: parsed.data.reply_id });
   if (!result.ok) {
     res.status(result.status).json({
       error: result.error,

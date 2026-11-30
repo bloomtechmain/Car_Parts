@@ -5,3 +5,23 @@ dist/
 .env.production
 *.log
 .DS_Store
+
+# Never commit database dumps or user uploads (contain personal data)
+Car_Parts_DB
+*.sql.dump
+*.dump
+*.backup
+backend/uploads/
+uploads/
+
+# Security test output
+security-tests/mail/
+security-tests/uploads/
+security-tests/shots/
+security-tests/sqlmap-out/
+security-tests/*.log
+security-tests/*.txt
+security-tests/results.json
+
+# Local DB backups (contain PII)
+backups/

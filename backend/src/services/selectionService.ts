@@ -45,11 +45,16 @@ export type SelectionResult =
   | { ok: false; status: number; error: string; already_selected?: boolean };
 
 /**
- * Customer picks one offered option: closes the ticket, records the selection and
+ * Finalises the customer's chosen option: closes the ticket, records the selection and
  * sends the usual notifications (customer email + SMS, supplier email, admin email).
- * Used by both the email link (token) flow and the customer portal.
+ * Account tickets reach this only after a successful checkout payment (orderController.payOrder);
+ * old tickets without a customer account still use it directly from the email link.
  */
-export async function finalizeSelection(ticketId: number, replyId: number): Promise<SelectionResult> {
+export async function finalizeSelection(
+  ticketId: number,
+  replyId: number,
+  order?: { order_number: string; payment_ref: string | null }
+): Promise<SelectionResult> {
   const ticketResult = await pool.query(
     `SELECT t.*, c.full_name, c.email AS customer_email, c.phone AS customer_phone
      FROM tickets t
@@ -97,7 +102,7 @@ export async function finalizeSelection(ticketId: number, replyId: number): Prom
 
   // Notifications run in the background — they never block the customer's confirmation
   Promise.allSettled([
-    sendOrderConfirmationToCustomer(ticketData, ticket.customer_email, ticket.full_name, option),
+    sendOrderConfirmationToCustomer(ticketData, ticket.customer_email, ticket.full_name, option, order),
     sendSupplierOrderNotification(chosen.supplier_email, chosen.company_name, ticketData, chosen.delivery_days),
     sendAdminSelectionNotification({
       customerName: ticket.full_name,

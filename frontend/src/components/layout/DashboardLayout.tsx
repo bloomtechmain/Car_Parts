@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { LogOut, TicketCheck, Users, LayoutDashboard, PlusCircle, UserCog, UserCheck } from 'lucide-react';
+import { LogOut, TicketCheck, Users, LayoutDashboard, PlusCircle, UserCog, UserCheck, ShieldCheck, Package } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { cn } from '../../utils/cn';
 import Logo from '../ui/Logo';
@@ -28,20 +28,29 @@ export default function DashboardLayout({ children }: Props) {
     navigate('/dashboard/login');
   };
 
+  // User management is only for the main system admin
   const adminLinks = [
     { label: 'Tickets', href: '/dashboard/admin', icon: TicketCheck },
-    { label: 'Suppliers', href: '/dashboard/admin/suppliers', icon: Users },
-    { label: 'Supplier Requests', href: '/dashboard/admin/supplier-requests', icon: UserCheck },
-    { label: 'Customers', href: '/dashboard/admin/customers', icon: UserCog },
+    { label: 'Orders', href: '/dashboard/admin/orders', icon: Package },
+    ...(user?.is_main_admin
+      ? [
+          { label: 'Suppliers', href: '/dashboard/admin/suppliers', icon: Users },
+          { label: 'Supplier Requests', href: '/dashboard/admin/supplier-requests', icon: UserCheck },
+          { label: 'Customers', href: '/dashboard/admin/customers', icon: UserCog },
+        ]
+      : []),
+    { label: 'Security', href: '/dashboard/admin/security', icon: ShieldCheck },
   ];
 
   const supplierLinks = [
     { label: 'Part Requests', href: '/dashboard/supplier', icon: LayoutDashboard },
     { label: 'My Replies', href: '/dashboard/supplier/replies', icon: TicketCheck },
+    { label: 'My Orders', href: '/dashboard/supplier/orders', icon: Package },
   ];
 
   const customerLinks = [
     { label: 'My Requests', href: '/dashboard/customer', icon: TicketCheck },
+    { label: 'My Orders', href: '/dashboard/customer/orders', icon: Package },
     { label: 'New Request', href: '/find-parts', icon: PlusCircle },
     { label: 'Account', href: '/dashboard/customer/account', icon: UserCog },
   ];

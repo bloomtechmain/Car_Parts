@@ -9,8 +9,11 @@ import LoginPage from '../pages/dashboard/LoginPage';
 import SupplierDashboard from '../pages/dashboard/SupplierDashboard';
 import AdminDashboard from '../pages/dashboard/AdminDashboard';
 import CustomerDashboard from '../pages/dashboard/CustomerDashboard';
+import CheckoutPage from '../pages/dashboard/CheckoutPage';
 import RegisterPage from '../pages/dashboard/RegisterPage';
 import SupplierRegisterPage from '../pages/dashboard/SupplierRegisterPage';
+import AdminSecurityPage from '../pages/dashboard/AdminSecurityPage';
+import VerifyEmailPage from '../pages/public/VerifyEmailPage';
 import ProtectedRoute from './ProtectedRoute';
 import PublicLayout from '../components/layout/PublicLayout';
 
@@ -27,6 +30,7 @@ export const router = createBrowserRouter(
       ],
     },
     { path: '/select-option', element: <SelectOptionPage /> },
+    { path: '/verify-email', element: <VerifyEmailPage /> },
     { path: '/dashboard/login', element: <LoginPage /> },
     { path: '/register', element: <RegisterPage /> },
     { path: '/supplier/register', element: <SupplierRegisterPage /> },
@@ -47,6 +51,38 @@ export const router = createBrowserRouter(
       ),
     },
     {
+      path: '/dashboard/customer/orders',
+      element: (
+        <ProtectedRoute role="customer">
+          <CustomerDashboard />
+        </ProtectedRoute>
+      ),
+    },
+    {
+      path: '/dashboard/customer/checkout/:ticketId',
+      element: (
+        <ProtectedRoute role="customer">
+          <CheckoutPage />
+        </ProtectedRoute>
+      ),
+    },
+    {
+      path: '/dashboard/supplier/orders',
+      element: (
+        <ProtectedRoute role="supplier">
+          <SupplierDashboard />
+        </ProtectedRoute>
+      ),
+    },
+    {
+      path: '/dashboard/admin/orders',
+      element: (
+        <ProtectedRoute role="admin">
+          <AdminDashboard />
+        </ProtectedRoute>
+      ),
+    },
+    {
       path: '/dashboard/supplier',
       element: (
         <ProtectedRoute role="supplier">
@@ -59,6 +95,14 @@ export const router = createBrowserRouter(
       element: (
         <ProtectedRoute role="admin">
           <AdminDashboard />
+        </ProtectedRoute>
+      ),
+    },
+    {
+      path: '/dashboard/admin/security',
+      element: (
+        <ProtectedRoute role="admin">
+          <AdminSecurityPage />
         </ProtectedRoute>
       ),
     },

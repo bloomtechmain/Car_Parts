@@ -18,7 +18,7 @@ const schema = z
   .object({
     email: z.string().trim().email('Valid email required'),
     phone: z.string().trim().min(7, 'Valid phone number required').max(50),
-    password: z.string().min(8, 'At least 8 characters'),
+    password: z.string().min(10, 'At least 10 characters').max(128, 'At most 128 characters'),
     confirm: z.string(),
   })
   .refine((d) => d.password === d.confirm, { message: 'Passwords do not match', path: ['confirm'] });
@@ -30,7 +30,7 @@ export default function RegisterPage() {
   const [searchParams] = useSearchParams();
   const next = safeNext(searchParams.get('next'));
   const login = useAuthStore((s) => s.login);
-  const { token, user } = useAuthStore();
+  const { user } = useAuthStore();
   const [loading, setLoading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
@@ -38,7 +38,7 @@ export default function RegisterPage() {
     resolver: zodResolver(schema),
   });
 
-  if (token && user) {
+  if (user) {
     return <Navigate to={afterLoginPath(user.role, next)} replace />;
   }
 
@@ -51,8 +51,8 @@ export default function RegisterPage() {
         phone: data.phone,
         password: data.password,
       });
-      login(res.data.token, res.data.user);
-      toast.success('Account created');
+      login(res.data.user);
+      toast.success('Account created — check your email to verify it');
       navigate(afterLoginPath('customer', next), { replace: true });
     } catch (err: unknown) {
       const msg = err && typeof err === 'object' && 'response' in err
@@ -119,7 +119,7 @@ export default function RegisterPage() {
 
             <div>
               <label className="field-label">Password</label>
-              <input {...register('password')} type="password" placeholder="At least 8 characters" className="input-base" />
+              <input {...register('password')} type="password" placeholder="At least 10 characters" className="input-base" />
               {errors.password && <p className="field-error">{errors.password.message}</p>}
             </div>
 

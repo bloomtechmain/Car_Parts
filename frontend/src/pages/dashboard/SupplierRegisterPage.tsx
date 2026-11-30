@@ -18,7 +18,7 @@ const schema = z
     phone: z.string().trim().min(7, 'Valid phone number required').max(50),
     address: z.string().trim().min(3, 'Business address is required').max(500),
     business_details: z.string().trim().max(2000).optional(),
-    password: z.string().min(8, 'At least 8 characters'),
+    password: z.string().min(10, 'At least 10 characters').max(128, 'At most 128 characters'),
     confirm: z.string(),
   })
   .refine((d) => d.password === d.confirm, { message: 'Passwords do not match', path: ['confirm'] });
@@ -149,7 +149,7 @@ export default function SupplierRegisterPage() {
                 <div className="grid grid-cols-1 gap-7 sm:grid-cols-2">
                   <div>
                     <label className="field-label">Password *</label>
-                    <input {...register('password')} type="password" placeholder="At least 8 characters" className="input-base" />
+                    <input {...register('password')} type="password" placeholder="At least 10 characters" className="input-base" />
                     {errors.password && <p className="field-error">{errors.password.message}</p>}
                   </div>
                   <div>

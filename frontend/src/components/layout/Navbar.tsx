@@ -20,8 +20,8 @@ export default function Navbar() {
   const { scrollY } = useScroll();
 
   // Logged-in suppliers/admins get a way back to their dashboard instead of a login link
-  const { token, user } = useAuthStore();
-  const loggedIn = Boolean(token && user);
+  const { user } = useAuthStore();
+  const loggedIn = Boolean(user);
   const portalHref = loggedIn ? `/dashboard/${user!.role}` : '/dashboard/login';
   const portalLabel = loggedIn
     ? user!.role === 'admin' ? 'Admin dashboard' : user!.role === 'customer' ? 'My portal' : 'Supplier dashboard'

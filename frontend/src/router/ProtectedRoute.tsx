@@ -7,10 +7,10 @@ interface Props {
 }
 
 export default function ProtectedRoute({ children, role }: Props) {
-  const { token, user } = useAuthStore();
+  const { user } = useAuthStore();
   const location = useLocation();
 
-  if (!token || !user) {
+  if (!user) {
     return <Navigate to={`/dashboard/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   }
 

@@ -1,3 +1,5 @@
+import { maskPhone } from './escape';
+
 const FITSMS_API_URL = 'https://app.fitsms.lk/api/v4/sms/send';
 const FITSMS_API_KEY = process.env.FITSMS_API_KEY || '';
 const SENDER_ID = 'BloomTech';
@@ -28,7 +30,7 @@ async function sendSMS(phone: string, message: string): Promise<void> {
     if (json.status !== 'success') {
       console.error('[sms] FitSMS error:', json.message);
     } else {
-      console.log(`[sms] SMS sent to ${phone}`);
+      console.log(`[sms] SMS sent to ${maskPhone(phone)}`);
     }
   } catch (err) {
     console.error('[sms] Failed to send SMS:', err);
@@ -47,9 +49,9 @@ export async function sendOrderConfirmationSMS(
 ): Promise<void> {
   const priceText = `Rs.${Number(data.adminPrice).toLocaleString('si-LK')}`;
   const message =
-    `CarParts Finder: Great choice! Option ${data.optionNumber} for your ${data.partName} ` +
-    `(${data.ticketNumber}) is reserved. Amount due: ${priceText}. ` +
-    `Please complete your payment to finalise your order. Delivery: ${data.deliveryDays} day${data.deliveryDays !== 1 ? 's' : ''} after payment.`;
+    `CarParts Finder: Payment of ${priceText} received for your ${data.partName} ` +
+    `(${data.ticketNumber}, Option ${data.optionNumber}). Your order is confirmed. ` +
+    `Delivery within ${data.deliveryDays} day${data.deliveryDays !== 1 ? 's' : ''}. Track it in your customer portal.`;
 
   await sendSMS(phone, message);
 }

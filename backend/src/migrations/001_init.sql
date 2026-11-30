@@ -67,11 +67,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- Default admin account (password: AdminPass123! — change after first deploy)
-INSERT INTO users (email, password_hash, role, company_name)
-VALUES (
-  'admin@carpartsfinder.com',
-  '$2a$12$olNRlYTxGcm9WS6KWPLui.RHMOXcfE5KPqr5e/3kS7N8XFtgpRqO.',
-  'admin',
-  'CarParts Finder Admin'
-) ON CONFLICT (email) DO NOTHING;
+-- No default admin is seeded (security finding F-01: a known default password is a takeover risk).
+-- Create the main admin once with a generated password:
+--   cd backend && npx tsx src/scripts/createAdmin.ts you@yourdomain.lk --main
