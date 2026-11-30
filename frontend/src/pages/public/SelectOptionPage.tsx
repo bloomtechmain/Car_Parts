@@ -21,6 +21,8 @@ interface OptionPreview {
     delivery_days: number;
     option_number: number;
   };
+  /** Account tickets continue to checkout (shipping + payment) in the customer portal */
+  owner?: TicketOwner;
 }
 
 interface TicketOwner {
@@ -121,6 +123,7 @@ export default function SelectOptionPage() {
     api.get(`/api/tickets/select-option?token=${encodeURIComponent(token)}&reply=${encodeURIComponent(reply)}`)
       .then((res) => {
         setPreview(res.data);
+        if (res.data?.owner) setOwner(res.data.owner);
         setState('preview');
       })
       .catch((err) => {
@@ -135,7 +138,18 @@ export default function SelectOptionPage() {
       });
   }, [token, reply, incomplete]);
 
+  // Portal checkout for this option: shipping details, then payment
+  const goToCheckout = () => {
+    if (!owner) return;
+    const { user } = useAuthStore.getState();
+    // A supplier/admin session can't open the customer portal — sign it out so login asks for the customer account
+    if (user && user.role !== 'customer') logout();
+    const qs = new URLSearchParams({ reply });
+    navigate(`/dashboard/customer/checkout/${owner.ticket_id}?${qs}`);
+  };
+
   const handleConfirm = async () => {
+    if (owner?.has_account) return goToCheckout();
     setState('confirming');
     try {
       const res = await api.post('/api/tickets/confirm-selection', {
@@ -217,10 +231,14 @@ export default function SelectOptionPage() {
                     arrow
                     className="mt-4 w-full"
                   >
-                    {state === 'confirming' ? 'Confirming' : 'Confirm & place order'}
+                    {owner?.has_account
+                      ? 'Continue to shipping & payment'
+                      : state === 'confirming' ? 'Confirming' : 'Confirm & place order'}
                   </Button>
                   <p className="mt-4 text-xs leading-relaxed text-steel">
-                    By confirming, your order is placed and you’ll receive a confirmation email and SMS.
+                    {owner?.has_account
+                      ? `Next, log in${owner.account_hint ? ` as ${owner.account_hint}` : ''} to add your delivery address and pay securely. Your order is confirmed once payment is received.`
+                      : 'By confirming, your order is placed and you’ll receive a confirmation email and SMS.'}
                   </p>
                 </motion.div>
               )}

@@ -21,6 +21,7 @@ import {
   rejectSupplierRequest,
   getAuditLog,
 } from '../controllers/adminController';
+import { getAdminOrders, getAdminOrder, updateAdminOrderStatus } from '../controllers/orderController';
 
 const router = Router();
 
@@ -35,6 +36,10 @@ router.get('/tickets/:id', getTicket);
 router.patch('/tickets/:id/status', updateTicketStatus);
 router.patch('/tickets/:id/replies/:replyId', updateReplyAdminPrice);
 router.post('/tickets/:id/send-options', sendOptionsToCustomer);
+
+router.get('/orders', getAdminOrders);
+router.get('/orders/:id', getAdminOrder);
+router.post('/orders/:id/status', updateAdminOrderStatus);
 
 router.get('/suppliers', main, getSuppliers);
 router.post('/suppliers', main, createSupplier);

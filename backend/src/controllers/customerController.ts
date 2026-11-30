@@ -3,7 +3,7 @@ import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import pool from '../config/db';
 import { AuthRequest } from '../types';
-import { getOfferedOptions, finalizeSelection } from '../services/selectionService';
+import { getOfferedOptions } from '../services/selectionService';
 import { passwordProblem } from '../services/passwordPolicy';
 import { issueSession } from '../services/session';
 import { audit } from '../services/auditService';
@@ -17,11 +17,13 @@ export async function getMyTickets(req: AuthRequest, res: Response): Promise<voi
     `SELECT t.id, t.ticket_number, t.car_make, t.car_model, t.car_year,
             t.part_name, t.part_category, t.status, t.created_at, t.selected_reply_id, t.held,
             (SELECT COUNT(*)::int FROM supplier_replies sr WHERE sr.ticket_id = t.id) AS quotes_received,
+            o.id AS order_id, o.status AS order_status,
             (SELECT COUNT(*)::int FROM supplier_replies sr
               WHERE sr.ticket_id = t.id AND sr.admin_price IS NOT NULL
                 AND (sr.sent_to_customer OR t.options_token IS NOT NULL OR t.selected_reply_id IS NOT NULL)
             ) AS options_ready
      FROM tickets t
+     LEFT JOIN orders o ON o.ticket_id = t.id
      WHERE t.customer_user_id = $1
      ORDER BY t.created_at DESC`,
     [req.user!.id]
@@ -59,38 +61,14 @@ export async function getMyTicket(req: AuthRequest, res: Response): Promise<void
       }))
     : [];
 
-  delete ticket.options_sent;
-  res.json({ ...ticket, options });
-}
-
-/** POST /api/customer/tickets/:id/select — choose an option from the portal (same flow as the email link). */
-export async function selectOption(req: AuthRequest, res: Response): Promise<void> {
-  const parsed = z.object({ reply_id: z.number().int().positive() }).safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid input' });
-    return;
-  }
-
-  const own = await pool.query(
-    `SELECT id, options_token IS NOT NULL AS options_sent FROM tickets WHERE id = $1 AND customer_user_id = $2`,
-    [req.params.id, req.user!.id]
+  // The ticket's order (checkout / shipment), if the customer has started one
+  const orderResult = await pool.query(
+    `SELECT id, order_number, status, payment_status, reply_id FROM orders WHERE ticket_id = $1`,
+    [ticket.id]
   );
-  if (!own.rows[0]) {
-    res.status(404).json({ error: 'Request not found' });
-    return;
-  }
-  if (!own.rows[0].options_sent) {
-    res.status(400).json({ error: 'Options for this request are not ready yet.' });
-    return;
-  }
 
-  const result = await finalizeSelection(own.rows[0].id, parsed.data.reply_id);
-  await audit(req, 'selection.confirm_via_portal', own.rows[0].id, { ok: result.ok, reply_id: parsed.data.reply_id });
-  if (!result.ok) {
-    res.status(result.status).json({ error: result.error, already_selected: result.already_selected });
-    return;
-  }
-  res.json({ message: 'Order confirmed successfully', option_number: result.option_number });
+  delete ticket.options_sent;
+  res.json({ ...ticket, options, order: orderResult.rows[0] || null });
 }
 
 /** GET /api/customer/profile */

@@ -208,6 +208,8 @@ export async function getSelectionPreview(req: Request, res: Response): Promise<
       delivery_days: options[index].delivery_days,
       option_number: index + 1,
     },
+    // Account tickets continue to checkout (shipping + payment) in the customer portal
+    owner: await ticketOwner(ticket.id),
   });
 }
 
@@ -225,7 +227,7 @@ export async function confirmSelection(req: Request, res: Response): Promise<voi
   }
 
   const ticketResult = await pool.query(
-    `SELECT id, status FROM tickets WHERE ${TOKEN_VALID}`,
+    `SELECT id, status, customer_user_id FROM tickets WHERE ${TOKEN_VALID}`,
     [hashToken(parsed.data.token)]
   );
   if (!ticketResult.rows[0]) {
@@ -234,6 +236,15 @@ export async function confirmSelection(req: Request, res: Response): Promise<voi
   }
 
   const ticketId: number = ticketResult.rows[0].id;
+  // Tickets owned by a customer account must go through checkout (shipping details + payment)
+  if (ticketResult.rows[0].customer_user_id) {
+    res.status(409).json({
+      error: 'Please log in to your customer portal to add shipping details and pay for this option.',
+      checkout_required: true,
+      owner: await ticketOwner(ticketId),
+    });
+    return;
+  }
   const result = await finalizeSelection(ticketId, parsed.data.reply_id);
   await audit(req, 'selection.confirm_via_link', ticketId, { ok: result.ok, reply_id: parsed.data.reply_id });
   if (!result.ok) {

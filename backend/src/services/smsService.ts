@@ -49,9 +49,9 @@ export async function sendOrderConfirmationSMS(
 ): Promise<void> {
   const priceText = `Rs.${Number(data.adminPrice).toLocaleString('si-LK')}`;
   const message =
-    `CarParts Finder: Great choice! Option ${data.optionNumber} for your ${data.partName} ` +
-    `(${data.ticketNumber}) is reserved. Amount due: ${priceText}. ` +
-    `Please complete your payment to finalise your order. Delivery: ${data.deliveryDays} day${data.deliveryDays !== 1 ? 's' : ''} after payment.`;
+    `CarParts Finder: Payment of ${priceText} received for your ${data.partName} ` +
+    `(${data.ticketNumber}, Option ${data.optionNumber}). Your order is confirmed. ` +
+    `Delivery within ${data.deliveryDays} day${data.deliveryDays !== 1 ? 's' : ''}. Track it in your customer portal.`;
 
   await sendSMS(phone, message);
 }

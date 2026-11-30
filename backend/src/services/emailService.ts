@@ -213,43 +213,45 @@ export async function sendOrderConfirmationToCustomer(
   ticket: TicketData & { ticket_number: string },
   customerEmail: string,
   customerName: string,
-  option: { admin_price: number; delivery_days: number; option_number: number }
+  option: { admin_price: number; delivery_days: number; option_number: number },
+  order?: { order_number: string; payment_ref: string | null }
 ): Promise<void> {
   const { to, devNote } = resolveRecipient(customerEmail);
+  const trackUrl = `${FRONTEND_URL}/dashboard/customer/orders`;
 
   const result = await resend.emails.send({
     from: FROM,
     to,
-    subject: `${devNote}Action Required: Complete Your Payment — Ticket ${ticket.ticket_number}`,
+    subject: `${devNote}Payment Received — Order ${oneLine(order?.order_number || ticket.ticket_number)} Confirmed`,
     html: `
       <div style="font-family:Inter,sans-serif;max-width:600px;margin:0 auto;background:#0a0f1e;color:#ffffff;border-radius:12px;overflow:hidden;">
         ${devNote ? `<div style="background:#7c3aed;padding:10px 20px;font-size:12px;color:#fff;">🔧 DEV MODE — Intended for customer: ${esc(customerEmail)}</div>` : ''}
         <div style="background:#f59e0b;padding:24px 32px;">
-          <h1 style="margin:0;color:#0a0f1e;font-size:22px;">Great Choice! Now Complete Your Payment</h1>
-          <p style="margin:4px 0 0;color:#0a0f1e;opacity:0.8;">Your order is reserved — payment is needed to confirm it</p>
+          <h1 style="margin:0;color:#0a0f1e;font-size:22px;">Payment Received — Your Order Is Confirmed</h1>
+          <p style="margin:4px 0 0;color:#0a0f1e;opacity:0.8;">Your supplier is now preparing your part</p>
         </div>
         <div style="padding:32px;">
           <p style="color:#94a3b8;">Hello ${esc(customerName)},</p>
-          <p style="color:#e2e8f0;line-height:1.6;">You have selected your option for <strong>${esc(ticket.part_name)}</strong> (${esc(ticket.car_year)} ${esc(ticket.car_make)} ${esc(ticket.car_model)}). <strong style="color:#f59e0b;">Please complete your payment to finalise your order.</strong></p>
+          <p style="color:#e2e8f0;line-height:1.6;">Thank you! We received your payment for <strong>${esc(ticket.part_name)}</strong> (${esc(ticket.car_year)} ${esc(ticket.car_make)} ${esc(ticket.car_model)}).</p>
 
           <div style="background:#1a2235;border:1px solid #f59e0b;border-radius:10px;padding:20px;margin:24px 0;">
+            ${order ? `<p style="color:#94a3b8;margin:0 0 4px;font-size:12px;">ORDER NUMBER</p>
+            <p style="color:#f59e0b;font-size:18px;font-weight:700;margin:0 0 16px;letter-spacing:2px;">${esc(order.order_number)}</p>` : ''}
             <p style="color:#94a3b8;margin:0 0 4px;font-size:12px;">TICKET NUMBER</p>
-            <p style="color:#f59e0b;font-size:18px;font-weight:700;margin:0 0 16px;letter-spacing:2px;">${esc(ticket.ticket_number)}</p>
-            <p style="color:#94a3b8;margin:0 0 4px;font-size:12px;">SELECTED OPTION</p>
-            <p style="color:#e2e8f0;font-weight:600;margin:0 0 12px;">Option ${option.option_number}</p>
-            <p style="color:#94a3b8;margin:0 0 4px;font-size:12px;">AMOUNT DUE</p>
+            <p style="color:#e2e8f0;font-weight:600;margin:0 0 12px;">${esc(ticket.ticket_number)} · Option ${option.option_number}</p>
+            <p style="color:#94a3b8;margin:0 0 4px;font-size:12px;">AMOUNT PAID</p>
             <p style="color:#f59e0b;font-size:28px;font-weight:700;margin:0 0 12px;">Rs. ${Number(option.admin_price).toLocaleString('si-LK')}</p>
+            ${order?.payment_ref ? `<p style="color:#94a3b8;margin:0 0 4px;font-size:12px;">PAYMENT REFERENCE</p>
+            <p style="color:#e2e8f0;font-family:monospace;margin:0 0 12px;">${esc(order.payment_ref)}</p>` : ''}
             <p style="color:#94a3b8;margin:0 0 4px;font-size:12px;">ESTIMATED DELIVERY</p>
-            <p style="color:#e2e8f0;font-weight:600;margin:0;">${option.delivery_days} day${option.delivery_days !== 1 ? 's' : ''} after payment</p>
+            <p style="color:#e2e8f0;font-weight:600;margin:0;">Within ${option.delivery_days} day${option.delivery_days !== 1 ? 's' : ''}</p>
           </div>
-
-          <p style="color:#e2e8f0;font-size:14px;text-align:center;margin:0 0 16px;">Your order will only be processed once payment is received.</p>
 
           <div style="text-align:center;margin:8px 0 28px;">
-            <span style="display:inline-block;background:#f59e0b;color:#0a0f1e;padding:14px 48px;border-radius:8px;font-weight:700;font-size:16px;cursor:default;letter-spacing:0.5px;">PAY ONLINE</span>
+            <a href="${esc(trackUrl)}" style="display:inline-block;background:#f59e0b;color:#0a0f1e;padding:14px 48px;border-radius:8px;font-weight:700;font-size:16px;text-decoration:none;letter-spacing:0.5px;">TRACK MY ORDER</a>
           </div>
 
-          <p style="color:#64748b;font-size:13px;border-top:1px solid #1a2235;padding-top:16px;margin-top:8px;">Once payment is confirmed, our team will be in touch with delivery details. Thank you for choosing CarParts Finder!</p>
+          <p style="color:#64748b;font-size:13px;border-top:1px solid #1a2235;padding-top:16px;margin-top:8px;">We'll email you when your part ships and when it's delivered. Thank you for choosing CarParts Finder!</p>
         </div>
       </div>
     `,
@@ -259,6 +261,65 @@ export async function sendOrderConfirmationToCustomer(
     console.error('[email] Order confirmation error:', JSON.stringify(result.error));
   } else {
     console.log(`[email] Order confirmation sent to customer → ${maskEmail(to[0])}`);
+  }
+}
+
+/** Shipment milestone email to the customer (shipped / out for delivery / delivered / cancelled). */
+export async function sendOrderStatusEmail(
+  customerEmail: string,
+  customerName: string,
+  o: {
+    order_number: string;
+    ticket_number: string;
+    part_name: string;
+    vehicle: string;
+    status: string;
+    status_label: string;
+    courier_name: string | null;
+    tracking_number: string | null;
+  }
+): Promise<void> {
+  const { to, devNote } = resolveRecipient(customerEmail);
+  const trackUrl = `${FRONTEND_URL}/dashboard/customer/orders`;
+  const intro: Record<string, string> = {
+    shipped: 'Good news — your part has been shipped.',
+    out_for_delivery: 'Your part is out for delivery and should reach you soon.',
+    delivered: 'Your part has been delivered. Please confirm you received it in your portal.',
+    cancelled: 'Your order has been cancelled. If you paid, the payment has been refunded.',
+  };
+
+  const result = await resend.emails.send({
+    from: FROM,
+    to,
+    subject: `${devNote}Order ${oneLine(o.order_number)}: ${oneLine(o.status_label)}`,
+    html: `
+      <div style="font-family:Inter,sans-serif;max-width:600px;margin:0 auto;background:#0a0f1e;color:#ffffff;border-radius:12px;overflow:hidden;">
+        ${devNote ? `<div style="background:#7c3aed;padding:10px 20px;font-size:12px;color:#fff;">🔧 DEV MODE — Intended for customer: ${esc(customerEmail)}</div>` : ''}
+        <div style="background:#f59e0b;padding:24px 32px;">
+          <h1 style="margin:0;color:#0a0f1e;font-size:22px;">${esc(o.status_label)}</h1>
+          <p style="margin:4px 0 0;color:#0a0f1e;opacity:0.8;">Order ${esc(o.order_number)} · ${esc(o.part_name)}</p>
+        </div>
+        <div style="padding:32px;">
+          <p style="color:#94a3b8;">Hello ${esc(customerName)},</p>
+          <p style="color:#e2e8f0;line-height:1.6;">${esc(intro[o.status] || `Your order status is now: ${o.status_label}.`)}</p>
+          <div style="background:#1a2235;border:1px solid #1e293b;border-radius:10px;padding:20px;margin:24px 0;">
+            <p style="color:#94a3b8;margin:0 0 4px;font-size:12px;">PART</p>
+            <p style="color:#e2e8f0;font-weight:600;margin:0 0 12px;">${esc(o.part_name)} — ${esc(o.vehicle)}</p>
+            ${o.courier_name && o.tracking_number ? `<p style="color:#94a3b8;margin:0 0 4px;font-size:12px;">COURIER / TRACKING</p>
+            <p style="color:#f59e0b;font-weight:700;margin:0;">${esc(o.courier_name)} · ${esc(o.tracking_number)}</p>` : ''}
+          </div>
+          <div style="text-align:center;margin:8px 0 12px;">
+            <a href="${esc(trackUrl)}" style="display:inline-block;background:#f59e0b;color:#0a0f1e;padding:12px 40px;border-radius:8px;font-weight:700;text-decoration:none;">VIEW ORDER</a>
+          </div>
+        </div>
+      </div>
+    `,
+  });
+
+  if (result.error) {
+    console.error('[email] Order status email error:', JSON.stringify(result.error));
+  } else {
+    console.log(`[email] Order status (${o.status}) sent to customer → ${maskEmail(to[0])}`);
   }
 }
 
@@ -273,19 +334,19 @@ export async function sendSupplierOrderNotification(
   const result = await resend.emails.send({
     from: FROM,
     to,
-    subject: `${devNote}Your Quote Was Selected — Ticket ${ticket.ticket_number}`,
+    subject: `${devNote}New Paid Order — Ticket ${ticket.ticket_number}`,
     html: `
       <div style="font-family:Inter,sans-serif;max-width:600px;margin:0 auto;background:#0a0f1e;color:#ffffff;border-radius:12px;overflow:hidden;">
         ${devNote ? `<div style="background:#7c3aed;padding:10px 20px;font-size:12px;color:#fff;">🔧 DEV MODE — Intended for supplier: ${esc(supplierEmail)}</div>` : ''}
         <div style="background:#f59e0b;padding:24px 32px;">
-          <h1 style="margin:0;color:#0a0f1e;font-size:22px;">Your Quote Was Selected!</h1>
-          <p style="margin:4px 0 0;color:#0a0f1e;opacity:0.8;">A customer has chosen your offer</p>
+          <h1 style="margin:0;color:#0a0f1e;font-size:22px;">Your Quote Was Selected &amp; Paid!</h1>
+          <p style="margin:4px 0 0;color:#0a0f1e;opacity:0.8;">A customer has chosen and paid for your offer</p>
         </div>
         <div style="padding:32px;">
           <p style="color:#94a3b8;">Hello ${esc(companyName || 'Supplier')},</p>
-          <p style="color:#e2e8f0;line-height:1.6;">A customer has selected your quote for <strong style="color:#f59e0b;">${esc(ticket.part_name)}</strong> — <strong style="color:#f59e0b;">${esc(ticket.car_year)} ${esc(ticket.car_make)} ${esc(ticket.car_model)}</strong> (Ticket <strong style="color:#f59e0b;">#${esc(ticket.ticket_number)}</strong>). Please prepare for delivery within your stated timeframe of <strong>${delivery_days} day${delivery_days !== 1 ? 's' : ''}</strong>.</p>
+          <p style="color:#e2e8f0;line-height:1.6;">A customer has selected and paid for your quote for <strong style="color:#f59e0b;">${esc(ticket.part_name)}</strong> — <strong style="color:#f59e0b;">${esc(ticket.car_year)} ${esc(ticket.car_make)} ${esc(ticket.car_model)}</strong> (Ticket <strong style="color:#f59e0b;">#${esc(ticket.ticket_number)}</strong>). Please prepare for delivery within your stated timeframe of <strong>${delivery_days} day${delivery_days !== 1 ? 's' : ''}</strong>.</p>
           ${partDetailsTable(ticket)}
-          <p style="color:#64748b;font-size:13px;border-top:1px solid #1a2235;padding-top:16px;margin-top:16px;">Our team will coordinate the delivery details with you. Do not contact the customer directly — all arrangements go through CarParts Finder.</p>
+          <p style="color:#64748b;font-size:13px;border-top:1px solid #1a2235;padding-top:16px;margin-top:16px;">Open <a href="${esc(FRONTEND_URL)}/dashboard/supplier/orders" style="color:#f59e0b;">My Orders</a> in your supplier portal to see the delivery address and update the shipment step by step (Preparing → Packed → Shipped → Out for delivery → Delivered). Please do not contact the customer outside the platform.</p>
         </div>
       </div>
     `,

@@ -86,6 +86,53 @@ async function runMigrations() {
        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
      )`,
     `CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log (created_at DESC)`,
+
+    // ── Orders: checkout (shipping + sandbox payment) and shipment tracking ──
+    `CREATE TABLE IF NOT EXISTS orders (
+       id               SERIAL PRIMARY KEY,
+       order_number     VARCHAR(30) UNIQUE NOT NULL,
+       ticket_id        INTEGER NOT NULL UNIQUE REFERENCES tickets(id) ON DELETE CASCADE,
+       reply_id         INTEGER REFERENCES supplier_replies(id) ON DELETE SET NULL,
+       supplier_id      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+       customer_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+       option_number    INT NOT NULL,
+       amount           NUMERIC(12,2) NOT NULL,
+       supplier_price   NUMERIC(12,2),
+       delivery_days    INT,
+       status           VARCHAR(30) NOT NULL DEFAULT 'pending_payment'
+                          CHECK (status IN ('pending_payment','paid','preparing','packed','shipped',
+                                            'out_for_delivery','delivered','completed','cancelled')),
+       ship_name        VARCHAR(120) NOT NULL,
+       ship_phone       VARCHAR(30)  NOT NULL,
+       ship_address1    VARCHAR(200) NOT NULL,
+       ship_address2    VARCHAR(200),
+       ship_city        VARCHAR(80)  NOT NULL,
+       ship_district    VARCHAR(40)  NOT NULL,
+       ship_postal_code VARCHAR(10)  NOT NULL,
+       ship_notes       VARCHAR(500),
+       payment_status   VARCHAR(20) NOT NULL DEFAULT 'unpaid'
+                          CHECK (payment_status IN ('unpaid','paid','refunded')),
+       payment_ref      VARCHAR(40),
+       card_brand       VARCHAR(20),
+       card_last4       CHAR(4),
+       paid_at          TIMESTAMPTZ,
+       courier_name     VARCHAR(100),
+       tracking_number  VARCHAR(100),
+       created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+       updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_orders_supplier ON orders (supplier_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders (customer_user_id)`,
+    `CREATE TABLE IF NOT EXISTS order_events (
+       id         BIGSERIAL PRIMARY KEY,
+       order_id   INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+       status     VARCHAR(30) NOT NULL,
+       note       TEXT,
+       actor_role VARCHAR(20) NOT NULL,
+       actor_id   INTEGER,
+       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_order_events_order ON order_events (order_id, created_at)`,
   ];
   for (const sql of migrations) {
     await pool.query(sql);

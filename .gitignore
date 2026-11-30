@@ -22,3 +22,6 @@ security-tests/sqlmap-out/
 security-tests/*.log
 security-tests/*.txt
 security-tests/results.json
+
+# Local DB backups (contain PII)
+backups/

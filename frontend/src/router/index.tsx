@@ -9,6 +9,7 @@ import LoginPage from '../pages/dashboard/LoginPage';
 import SupplierDashboard from '../pages/dashboard/SupplierDashboard';
 import AdminDashboard from '../pages/dashboard/AdminDashboard';
 import CustomerDashboard from '../pages/dashboard/CustomerDashboard';
+import CheckoutPage from '../pages/dashboard/CheckoutPage';
 import RegisterPage from '../pages/dashboard/RegisterPage';
 import SupplierRegisterPage from '../pages/dashboard/SupplierRegisterPage';
 import AdminSecurityPage from '../pages/dashboard/AdminSecurityPage';
@@ -46,6 +47,38 @@ export const router = createBrowserRouter(
       element: (
         <ProtectedRoute role="customer">
           <CustomerDashboard />
+        </ProtectedRoute>
+      ),
+    },
+    {
+      path: '/dashboard/customer/orders',
+      element: (
+        <ProtectedRoute role="customer">
+          <CustomerDashboard />
+        </ProtectedRoute>
+      ),
+    },
+    {
+      path: '/dashboard/customer/checkout/:ticketId',
+      element: (
+        <ProtectedRoute role="customer">
+          <CheckoutPage />
+        </ProtectedRoute>
+      ),
+    },
+    {
+      path: '/dashboard/supplier/orders',
+      element: (
+        <ProtectedRoute role="supplier">
+          <SupplierDashboard />
+        </ProtectedRoute>
+      ),
+    },
+    {
+      path: '/dashboard/admin/orders',
+      element: (
+        <ProtectedRoute role="admin">
+          <AdminDashboard />
         </ProtectedRoute>
       ),
     },

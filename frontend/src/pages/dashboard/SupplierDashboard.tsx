@@ -6,6 +6,7 @@ import DashboardLayout from '../../components/layout/DashboardLayout';
 import TicketTable from '../../components/dashboard/TicketTable';
 import TicketDetailModal from '../../components/dashboard/TicketDetailModal';
 import ReplyForm from '../../components/dashboard/ReplyForm';
+import OrdersView from '../../components/orders/OrdersView';
 import Spinner from '../../components/ui/Spinner';
 import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
@@ -18,6 +19,7 @@ export default function SupplierDashboard() {
   const location = useLocation();
   const navigate = useNavigate();
   const isRepliesView = location.pathname.includes('/replies');
+  const isOrdersView = location.pathname.includes('/orders');
 
   // Part Requests state
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -55,12 +57,13 @@ export default function SupplierDashboard() {
   };
 
   useEffect(() => {
+    if (isOrdersView) return;
     if (isRepliesView) {
       loadReplies();
     } else {
       loadTickets();
     }
-  }, [isRepliesView]);
+  }, [isRepliesView, isOrdersView]);
 
   const filtered = tickets.filter((t) =>
     search === '' ||
@@ -74,7 +77,9 @@ export default function SupplierDashboard() {
 
   return (
     <DashboardLayout>
-      {isRepliesView ? (
+      {isOrdersView ? (
+        <OrdersView role="supplier" />
+      ) : isRepliesView ? (
         /* ── My Replies view ── */
         <div>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
